@@ -29,7 +29,7 @@ INFO_URL = "https://api.hyperliquid.xyz/info"
 MARKETS = {
     "nasdaq": "xyz:XYZ100", "gold": "xyz:GOLD", "ant": "xyz:ANT", "spcx": "xyz:SPCX",
     "samsung": "xyz:SMSN",
-    "tao": "TAO", "eth": "ETH", "aave": "AAVE", "algo": "ALGO", "aster": "ASTER", "bch": "BCH",
+    "btc": "BTC", "tao": "TAO", "eth": "ETH", "aave": "AAVE", "algo": "ALGO", "aster": "ASTER", "bch": "BCH",
     "bnb": "BNB", "bonk": "kBONK", "cake": "CAKE", "crv": "CRV", "dash": "DASH", "doge": "DOGE",
     "fartcoin": "FARTCOIN", "fet": "FET", "floki": "kFLOKI", "hbar": "HBAR", "hype": "HYPE",
     "icp": "ICP", "inj": "INJ", "kas": "KAS", "link": "LINK", "lit": "LIT", "ltc": "LTC",

@@ -43,7 +43,7 @@ Przy okazji: `WebhookProcessingService.registerSwingPoint` zapisuje dziś cenę 
 | Webhook | Skrypt na TV | Status |
 |---|---|---|
 | `/momentum` | **VuManChu Cipher B [BOT]** — przerobiony Cipher B z blokiem `alert()` na końcu | ✅ źródło znane (wklejone 2026-11-28) |
-| `/divergence` | ❓ **nie ten skrypt** — wklejony Cipher B [BOT] nie ma żadnego alertu dywergencji | brakuje |
+| `/divergence` | **ulepszona wersja „Wavetrend in Dynamic Zones”** — oryginał zaginął, wklejona wersja bazowa | ✅ baza znana, zmiany nieznane |
 | `/fvg` | ❓ skrypt FVG | brakuje |
 | `/price` | ❓ prawdopodobnie ten sam co FVG | brakuje |
 
@@ -86,19 +86,39 @@ Ustawienia dywergencji w tym skrypcie (wejścia domyślne) zgadzają się z zał
 RSI/Stoch/ukryte wyłączone. **Ale alert dywergencji idzie z innego skryptu** — patrz otwarte
 pytania.
 
-### Skrypt „Wavetrend in Dynamic Zones” — nie używamy
+### Skrypt „Wavetrend in Dynamic Zones” — źródło `/divergence`
 
-Wklejony jako źródło `/momentum`, ale **jego alerty to `alertcondition` z tekstem**
-(`'WT Cross Up {{ticker}}'`), nie JSON `MOMENTUM_WAVE`. Różnice względem Cipher B, gdyby kiedyś
-wracał:
+Ustalone 2026-11-28: alerty dywergencji szły z **ulepszonej wersji** tego skryptu, której nie da
+się odnaleźć; na czym polegały zmiany — nie wiadomo, wklejona wersja jest „dobrą bazą”. To znaczy
+też, że **zdanie z README** („Divergences are recomputed … by a 1:1 port of the VuManChu Cipher B
+… the indicator that produces the live alerts”) **jest nieprawdziwe** dla alertów na żywo —
+`DoubleDivergenceBacktest` liczy dywergencje innym algorytmem niż ten, który je wysyłał.
+
+Algorytm dywergencji z wersji bazowej (do portu w etapie 3):
+
+- oscylator: `tsi1 = ema(ci, 12)` — czyli **wt1**, nie wt2 jak w Cipherze;
+- piwoty `ta.pivotlow/pivothigh(osc, 5, 1)`: 5 świec z lewej, **1 z prawej** — potwierdzenie
+  świecę po piwocie (Cipher: fraktal 2+2, potwierdzenie 2 świece po);
+- regularna bycza: oscylator wyższy dołek niż poprzedni piwot, cena niższy dołek
+  (`low[1] < valuewhen(plFound, low[1], 1)`), poprzedni piwot 2–100 świec wstecz; niedźwiedzia
+  symetrycznie na szczytach;
+- **bez progów wykupienia/wyprzedania** (Cipher: 45/-65 i 15/-40) — dywergencji będzie więcej.
+
+**Etap 3 liczy w trybie cienia oba algorytmy** (kolumna `algorithm` w `shadow_divergence`) i
+porównuje każdy z alertami z TV — dane pokażą, który jest bliżej, i co zmieniała zaginiona wersja.
+Dla `/momentum` dalej Cipher B [BOT] (wt2 = SMA 3), patrz wyżej.
+
+Pozostałe różnice tego skryptu, gdyby kiedyś wracał jako źródło momentum:
+
+Jego alerty w wersji bazowej to `alertcondition` z tekstem (`'WT Cross Up {{ticker}}'`), nie
+JSON — ulepszona wersja musiała je zmienić.
 
 - linia sygnałowa `ta.sma(tsi1, 4)` zamiast 3 — przecięcia przesunięte czasem o świecę;
 - dywergencje przez `ta.pivotlow/pivothigh` na **wt1** (`lbL = 5`, `lbR = 1`, zakres 2–100 świec),
   a nie fraktale 5-świecowe na wt2;
 - etykiety alertów są zamienione: `'WT Crossed Up'` odpala na `ta.crossunder`.
 
-Decyzja: **wszystko liczymy jak Cipher B** — użytkownik potwierdził, że sygnały praktycznie się
-pokrywają, a Java już implementuje Cipher B.
+Momentum liczymy jak Cipher B — użytkownik potwierdził, że przecięcia praktycznie się pokrywają.
 
 ### Kontrakt payloadów
 
@@ -119,6 +139,90 @@ aplikacja przyjmuje, nie co dokładnie wysyła TV.
   daje `"M1"`, czyli kolizję z minutą.
 - `handleFvg` emituje `FvgCreatedEvent` niezależnie od `fvgStatus` z payloadu — przy własnym
   liczeniu nowe FVG zawsze startuje jako `CREATED`, a resztę cyklu robi `handlePriceUpdate`.
+
+## Porównanie z historycznymi alertami TV
+
+**2026-11-28: alerty dywergencji to algorytm „Wavetrend in Dynamic Zones” w wersji wklejonej —
+nie Cipher B.** Policzone `scripts/tv_divergence_compare.py` na eksporcie `divergence_signal` z
+90 dni (2927 alertów, z czego 1604 na naszych 41 rynkach i interwałach H1–D1) i świecach perpów
+Hyperliquid (`scripts/hyperliquid_history_fetch.py`).
+
+Dopasowanie: rynek, interwał, kierunek, świeca potwierdzenia ta sama albo sąsiednia. Okno: od
+pierwszego alertu TV na danym interwale — alerty na TV zakładano osobno dla każdego, a liczenie
+od pierwszego alertu rynku dawało „nadmiarowe” dywergencje z okresu, gdy alertu jeszcze nie było.
+
+| Źródło wykresu TV | Alertów TV | Wavetrend DZ: odtworzone / trafność | Cipher B (oba zakresy) | Cipher B (1 zakres) |
+|---|---|---|---|---|
+| **`HYPERLIQUID:`** (te same dane) | 80 | **100% / 98,8%** — 80/80 co do świecy | 15% / 10% | 6% / 8% |
+| perpy Bybit/Binance (`*USDT.P`, do ~13.10) | 485 | **93% / 88%** | 12% / 10% | 6% / 8% |
+| `CRYPTO:` (od ~15.10) | 1006 | **92% / 88%** | 9% / 6% | 2% / 3% |
+| `GOLD`, `005930` (świece wg sesji) | 33 | 52% / 35% | 9% / 4% | 3% / 3% |
+
+Wavetrend DZ po interwałach, wszystkie źródła — odtworzone / trafność: H1 91/83, H2 93/92,
+H4 91/91, H8 96/96, H12 98/98, D1 94/100 (%).
+
+Wnioski:
+
+- **Na tych samych danych algorytm jest odtworzony w całości.** Jedyna nadwyżka (XYZ100 H4,
+  2026-10-24 20:00, LONG) to najpewniej zgubiony webhook. „Ulepszona” wersja nie zmieniała logiki
+  dywergencji — zmieniała wysyłane wiadomości (JSON zamiast tekstu `alertcondition`).
+- **7–8% różnicy na `CRYPTO:` i perpach innych giełd to różnica danych**, nie algorytmu: inne
+  knoty przesuwają albo usuwają piwot. To koszt przejścia na Hyperliquid, nie do usunięcia.
+- **Cipher B nie jest źródłem dywergencji** (2–15% to poziom przypadku). Port w
+  `WtDivergenceDetector` i oparty na nim `DoubleDivergenceBacktest` liczą **inny sygnał** niż ten,
+  na którym gra strategia — zdanie z README o „1:1 porcie wskaźnika, który wysyła alerty” jest
+  błędne. Etap 3 to naprawia.
+- Alert przychodził 15–30 s po zamknięciu świecy (mediana) — na zamknięciu, zgodnie z
+  `alert.freq_once_per_bar_close`. Odstają tylko `GOLD` i `005930` (świece TV wyrównane do sesji).
+- Nazwy symboli zmieniły się w połowie października (`BTCUSDT.P` → `BTCUSD` itd.) — historia i
+  wyciszenia sprzed zmiany są pod starymi nazwami; mapowanie w YAML używa nowych.
+- W obecnej erze dywergencje TV są tylko na H1, H2, H4, H8, H12, D1 — na M15/M30 nie było żadnego
+  alertu, mimo że `app.strategies` je wymienia.
+
+## Nazwy rynków: TradingView → Hyperliquid
+
+**Decyzja 2026-11-28: zawsze perpy Hyperliquid**, także tam, gdzie jest spot. Alerty służą do
+rozgrywania dynamicznego, a różnica między perpem a spotem (funding, nieco inne knoty) jest dla nich
+bez znaczenia. Spot i tak odpadał prawie wszędzie: płynny jest tylko dla BTC (`@142` UBTC, $36 mln),
+HYPE (`@107`, $29 mln), ETH (`@151` UETH, $11 mln) i PURR (`PURR/USDC`, $0,7 mln); reszta nie ma
+spotu albo ma obrót rzędu tysięcy dolarów — spot NEAR zgubił 3 świece M5 w tygodniu.
+
+Wykresy na TV pochodzą głównie z `CRYPTO:` (indeks TradingView z najdłuższą historią, np.
+`BTCUSD`), a czego tam nie było — z `HYPERLIQUID:`. **`symbol` w YAML to ticker z TV**
+(`syminfo.ticker`, bez prefiksu giełdy), bo pod tą nazwą są zapisane wyciszenia i historia
+sygnałów. To pole jest całym „mapperem”: świece BTC z Hyperliquid zapisują się jako `BTCUSD`
+i dalej łączą się ze wszystkim, co przyszło z TV.
+
+| Ticker TV | Rynek HL | Uwagi |
+|---|---|---|
+| `BTCUSD` | `BTC` | doszedł 2026-11-28 (nie było go na pierwszej liście) |
+| `ETHUSD` | `ETH` | |
+| `TAOBUSD` | `TAO` | potwierdzone eksportem (27 alertów od 26.09) |
+| `HYPEUSD` | `HYPE` | |
+| `ANTUSDC.P` | `xyz:ANT` | z `HYPERLIQUID:` |
+| `XYZ100USDC.P` | `xyz:XYZ100` | z `HYPERLIQUID:`; z listy wyszło `XYZUSDC.P`, eksport pokazał `XYZ100USDC.P` |
+| `GOLD` | `xyz:GOLD` | TV: sesje i weekendy zamknięte, HL 24/7 |
+| `005930` | `xyz:SMSN` | ⚠️ TV: KRX w **KRW**, tylko w godzinach giełdy; HL w USD, 24/7 — inny instrument, porównanie sygnałów bez sensu |
+| `ASTER2USD` | `ASTER` | |
+| `SKY2USD` | `SKY` | |
+| `PENGUPUDUSD` | `PENGU` | |
+| `LITLUSD` | `LIT` | Lighter |
+| `PURRUSDC` | `PURR` | perp, choć ticker wygląda na spot |
+| `PEPEUSD`, `FLOKIUSD` | `kPEPE`, `kFLOKI` | mnożnik 0.001 |
+| `AAVEUSD` `ALGOUSD` `BCHUSD` `BNBUSD` `CAKEUSD` `CRVUSD` `DASHUSD` `DOGEUSD` `FARTCOINUSD` `FETUSD` `HBARUSD` `ICPUSD` `INJUSD` `KASUSD` `LINKUSD` `LTCUSD` `NEARUSD` `ONDOUSD` `RENDERUSD` `SUIUSD` `SUPERUSD` `VIRTUALUSD` `XLMUSD` | ta sama nazwa bez `USD` | |
+| `SPCXUSDC.P`, `BONKUSD`, `TRBUSD` | `xyz:SPCX`, `kBONK`, `TRB` | nie było ich na liście, ale alerty mają — nazwy potwierdzone eksportem |
+
+Razem **41 rynków**. Zmiana nazwy po fakcie to `UPDATE market_candle SET symbol = … WHERE symbol = …`.
+
+**Pominięte — z listy tickerów TV, a nie ma ich na Hyperliquid:**
+
+| Ticker TV | Dlaczego |
+|---|---|
+| `ETHBTC` (Binance) | para ETH/BTC nie istnieje na HL. Z dwóch perpów da się policzyć open i close ilorazu, ale **nie high i low** (maksimum ilorazu nie jest ilorazem maksimów), więc świeca byłaby nieprawdziwa |
+| `TOTAL3` | indeks kapitalizacji TradingView (bez BTC i ETH) — nie jest rynkiem, nie ma go nigdzie poza TV |
+| `NEXOUSD`, `ORCAUSD`, `QNTUSD`, `TELUSD`, `THETAUSD` | brak perpa na HL (`xyz:QNT` to inny instrument) |
+
+Gdyby miały wrócić: drugie źródło świec (Binance), ten sam port `CandleSource`.
 
 ## Interwały i progi strategii
 
@@ -209,7 +313,7 @@ na godzinę).
 
 45 pozycji z listy obserwowanych → **40 dostępnych (89%)**, 5 odpuszczonych.
 
-### Dostępne (40)
+### Dostępne (40 + BTC = 41)
 
 Wolumen 24h ze zrzutu 2026-11-28. Jakość: tydzień świec M5 — wszędzie 0 brakujących, udział
 świec z ≤2 transakcjami podany tylko tam, gdzie > 0%.
@@ -561,11 +665,17 @@ nie zmienia.
   3. Sprawdzenie: `SELECT timeframe, count(*) FROM market_candle GROUP BY 1 ORDER BY 1;` —
      wszystkie 12 interwałów, M5 rośnie o 40 co 5 minut.
 
-**Etap 3 — dywergencje w trybie cienia**
+**Etap 3 — dywergencje ze świec, w trybie cienia**
 - wskaźniki z `backtest/indicators` do warstwy domenowej (backtest dalej działa);
-- `LiveCandleProcessor` liczy dywergencje na wszystkich 11 interwałach i **tylko loguje**;
-- porównanie z `divergence_signal` (skrypt albo endpoint) — 1–2 tygodnie na prodzie, głównie
-  krypto.
+- **port dywergencji Wavetrend DZ** (wt1, piwoty 5/1, poprzedni piwot 2–100 świec, bez progów) —
+  jedyny algorytm; Cipher B dla dywergencji odpada (porównanie wyżej), zostaje dla momentum;
+- testy portu na prawdziwych danych: alerty TV z `XYZ100USDC.P`/`ANTUSDC.P`/`SPCXUSDC.P` (te same
+  dane co HL) jako oczekiwany wynik — 80 sygnałów co do świecy;
+- `DoubleDivergenceBacktest` przestawiony na nowy port, poprawka zdania w README;
+- liczenie na zamkniętych świecach 11 interwałów strategii, wyniki do `shadow_divergence`
+  (**nigdy do `divergence_signal`** — tam strategia szuka pary);
+- skrypt porównania w `sql/` i **krótki** okres cienia na żywo (kilka dni zamiast 1–2 tygodni):
+  algorytm jest już potwierdzony na historii, cień sprawdza tylko ścieżkę na żywo.
 
 **Etap 4 — momentum, cena, FVG w trybie cienia**
 - momentum tylko na H1, H4, D1, W1 (pułapka `BIAS_TIMEFRAMES`, patrz wyżej);
@@ -581,18 +691,21 @@ nie zmienia.
 
 ## Otwarte pytania
 
-- **Skąd idzie `/divergence`?** Wklejony Cipher B [BOT] nie ma alertu dywergencji. Potrzebny
-  skrypt albo treść alertu z okna alertów TV. Kluczowe: czy alert odpala także na **drugim
-  zakresie** (`wtBullDiv_add`, progi 15/-40) — `WtDivergenceDetector` zakłada, że tak. Jeśli nie,
-  Java da dodatkowe sygnały.
-- **Źródło Pine skryptu FVG** (i `/price`, jeśli to ten sam) — bez niego nie wiadomo, czy
-  `FvgDetector` ma te same warunki (np. minimalna wielkość strefy, knoty vs korpusy).
-- **Pod jakimi nazwami symbole przychodzą dziś z TV** — potrzebne do mapowania `symbol`. Na
-  prodzie:
+- ✅ ~~Skąd idzie `/divergence`~~ — z ulepszonej wersji „Wavetrend in Dynamic Zones”, której
+  zmian nie znamy. Rozwiązanie: oba algorytmy w cieniu, dane rozstrzygną.
+- ✅ ~~Nazwy symboli~~ — lista tickerów TV od użytkownika, patrz
+  [Nazwy rynków](#nazwy-rynków-tradingview--hyperliquid), potwierdzone eksportem z 2026-11-28.
+- ✅ **Eksport `divergence_signal` z produ** — zrobiony 2026-11-28 (DBeaver, zapytania w
+  `config/data/eksport-z-produ.txt`), wynik w [Porównanie z historycznymi alertami](#porównanie-z-historycznymi-alertami-tv).
+  Wersja dla `psql`:
   ```sql
-  select symbol, timeframe, count(*) from divergence_signal
-  where detected_at > now() - interval '30 days' group by 1, 2 order by 1, 2;
+  \copy (select symbol, timeframe, direction, detected_at from divergence_signal
+         where detected_at > now() - interval '60 days' order by detected_at)
+         to 'C:/tmp/divergence_signal.csv' with csv header
   ```
+- **Źródło Pine skryptu FVG** (i `/price`, jeśli to ten sam) — bez niego nie wiadomo, czy
+  `FvgDetector` ma te same warunki (np. minimalna wielkość strefy, knoty vs korpusy). Potrzebne
+  dopiero w etapie 4.
 - **Backtesty czytają CSV eksportowane z TV** (`data/`, `HistoricalCandleLoader`). Eksport
   danych z wykresu jest na TV raczej funkcją płatną (niezweryfikowane) — po rezygnacji źródłem
   będzie `market_candle` (patrz [Zapis świec w bazie](#zapis-świec-w-bazie)); do napisania

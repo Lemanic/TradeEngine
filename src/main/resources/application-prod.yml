@@ -217,50 +217,54 @@ portfolio:
         networks: [ bsc ]
 # Świece z Hyperliquid zamiast webhooków TradingView — etap 2: tylko zbiera do market_candle,
 # żadnych zdarzeń (docs/tradingview-to-hyperliquid.md). Tabela musi istnieć przed startem:
-# sql/market_candle_schema.sql. Pierwsze uruchomienie pobiera historię ~30-40 minut.
+# sql/market_candle_schema.sql. Pierwsze uruchomienie pobiera historię ~35-40 minut.
 market-data:
   hyperliquid:
     enabled: true
-    # symbol = nazwa, pod którą sygnały przychodzą dziś z TradingView (syminfo.ticker) —
-    # DO POTWIERDZENIA przed etapem 3 zapytaniem z dokumentu. Rynki k* są wyceniane za 1000 sztuk.
+    # Zawsze perpy Hyperliquid (decyzja 2026-11-28 — alerty służą do rozgrywania dynamicznego).
+    # symbol = ticker z TradingView (syminfo.ticker), pod którym dziś przychodzą alerty —
+    # wyciszenia i historia sygnałów są dopasowywane dokładnie po tej nazwie. Lista od
+    # użytkownika 2026-11-28; rynki k* są wyceniane za 1000 sztuk.
     markets:
-      - { coin: "xyz:XYZ100", symbol: XYZ100 }
+      - { coin: "xyz:XYZ100", symbol: "XYZ100USDC.P" }
       - { coin: "xyz:GOLD", symbol: GOLD }
-      - { coin: "xyz:ANT", symbol: ANT }
-      - { coin: "xyz:SPCX", symbol: SPCX }
-      - { coin: "xyz:SMSN", symbol: SMSN }
-      - { coin: TAO, symbol: TAOUSDT }
-      - { coin: ETH, symbol: ETHUSDT }
-      - { coin: HYPE, symbol: HYPEUSDT }
-      - { coin: AAVE, symbol: AAVEUSDT }
-      - { coin: ALGO, symbol: ALGOUSDT }
-      - { coin: ASTER, symbol: ASTERUSDT }
-      - { coin: BCH, symbol: BCHUSDT }
-      - { coin: BNB, symbol: BNBUSDT }
-      - { coin: kBONK, symbol: BONKUSDT, price-multiplier: 0.001 }
-      - { coin: CAKE, symbol: CAKEUSDT }
-      - { coin: CRV, symbol: CRVUSDT }
-      - { coin: DASH, symbol: DASHUSDT }
-      - { coin: DOGE, symbol: DOGEUSDT }
-      - { coin: FARTCOIN, symbol: FARTCOINUSDT }
-      - { coin: FET, symbol: FETUSDT }
-      - { coin: kFLOKI, symbol: FLOKIUSDT, price-multiplier: 0.001 }
-      - { coin: HBAR, symbol: HBARUSDT }
-      - { coin: ICP, symbol: ICPUSDT }
-      - { coin: INJ, symbol: INJUSDT }
-      - { coin: KAS, symbol: KASUSDT }
-      - { coin: LINK, symbol: LINKUSDT }
-      - { coin: LIT, symbol: LITUSDT }
-      - { coin: LTC, symbol: LTCUSDT }
-      - { coin: NEAR, symbol: NEARUSDT }
-      - { coin: ONDO, symbol: ONDOUSDT }
-      - { coin: PENGU, symbol: PENGUUSDT }
-      - { coin: kPEPE, symbol: PEPEUSDT, price-multiplier: 0.001 }
-      - { coin: PURR, symbol: PURRUSDT }
-      - { coin: RENDER, symbol: RENDERUSDT }
-      - { coin: SKY, symbol: SKYUSDT }
-      - { coin: SUI, symbol: SUIUSDT }
-      - { coin: SUPER, symbol: SUPERUSDT }
-      - { coin: TRB, symbol: TRBUSDT }
-      - { coin: VIRTUAL, symbol: VIRTUALUSDT }
-      - { coin: XLM, symbol: XLMUSDT }
+      - { coin: "xyz:ANT", symbol: "ANTUSDC.P" }
+      - { coin: "xyz:SMSN", symbol: "005930" }
+      - { coin: BTC, symbol: BTCUSD }
+      - { coin: ETH, symbol: ETHUSD }
+      - { coin: TAO, symbol: TAOBUSD }
+      - { coin: HYPE, symbol: HYPEUSD }
+      - { coin: AAVE, symbol: AAVEUSD }
+      - { coin: ALGO, symbol: ALGOUSD }
+      - { coin: ASTER, symbol: ASTER2USD }
+      - { coin: BCH, symbol: BCHUSD }
+      - { coin: BNB, symbol: BNBUSD }
+      - { coin: CAKE, symbol: CAKEUSD }
+      - { coin: CRV, symbol: CRVUSD }
+      - { coin: DASH, symbol: DASHUSD }
+      - { coin: DOGE, symbol: DOGEUSD }
+      - { coin: FARTCOIN, symbol: FARTCOINUSD }
+      - { coin: FET, symbol: FETUSD }
+      - { coin: kFLOKI, symbol: FLOKIUSD, price-multiplier: 0.001 }
+      - { coin: HBAR, symbol: HBARUSD }
+      - { coin: ICP, symbol: ICPUSD }
+      - { coin: INJ, symbol: INJUSD }
+      - { coin: KAS, symbol: KASUSD }
+      - { coin: LINK, symbol: LINKUSD }
+      - { coin: LIT, symbol: LITLUSD }
+      - { coin: LTC, symbol: LTCUSD }
+      - { coin: NEAR, symbol: NEARUSD }
+      - { coin: ONDO, symbol: ONDOUSD }
+      - { coin: PENGU, symbol: PENGUPUDUSD }
+      - { coin: kPEPE, symbol: PEPEUSD, price-multiplier: 0.001 }
+      - { coin: PURR, symbol: PURRUSDC }
+      - { coin: RENDER, symbol: RENDERUSD }
+      - { coin: SKY, symbol: SKY2USD }
+      - { coin: SUI, symbol: SUIUSD }
+      - { coin: SUPER, symbol: SUPERUSD }
+      - { coin: VIRTUAL, symbol: VIRTUALUSD }
+      - { coin: XLM, symbol: XLMUSD }
+      # Na liście 2026-11-28, ale bez alertów na TV — nazwy w tej samej konwencji, bez historii.
+      - { coin: "xyz:SPCX", symbol: "SPCXUSDC.P" }
+      - { coin: kBONK, symbol: BONKUSD, price-multiplier: 0.001 }
+      - { coin: TRB, symbol: TRBUSD }

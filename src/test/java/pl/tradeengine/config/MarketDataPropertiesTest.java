@@ -24,10 +24,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class MarketDataPropertiesTest {
 
-    /** 40 rynkow uzgodnionych 2026-11-28 — ta sama lista co w scripts/hyperliquid_markets.py. */
+    /** 41 rynkow uzgodnionych 2026-11-28 (40 z pierwszej listy + BTC z listy tickerow TV). */
     private static final List<String> PROD_COINS = List.of(
             "xyz:XYZ100", "xyz:GOLD", "xyz:ANT", "xyz:SPCX", "xyz:SMSN",
-            "TAO", "ETH", "HYPE", "AAVE", "ALGO", "ASTER", "BCH", "BNB", "kBONK", "CAKE", "CRV", "DASH", "DOGE",
+            "BTC", "TAO", "ETH", "HYPE", "AAVE", "ALGO", "ASTER", "BCH", "BNB", "kBONK", "CAKE", "CRV", "DASH", "DOGE",
             "FARTCOIN", "FET", "kFLOKI", "HBAR", "ICP", "INJ", "KAS", "LINK", "LIT", "LTC", "NEAR", "ONDO",
             "PENGU", "kPEPE", "PURR", "RENDER", "SKY", "SUI", "SUPER", "TRB", "VIRTUAL", "XLM");
 
@@ -39,7 +39,7 @@ class MarketDataPropertiesTest {
     }
 
     @Test
-    void prodCollectsTheFortyAgreedMarkets_andIsSwitchedOn() throws IOException {
+    void prodCollectsTheAgreedMarkets_andIsSwitchedOn() throws IOException {
         MarketDataProperties.Hyperliquid prod = bind("application-prod.yml").getHyperliquid();
 
         assertThat(prod.isEnabled()).isTrue();
@@ -51,8 +51,31 @@ class MarketDataPropertiesTest {
     void prodMarketsPassTheStartupValidation_withUniqueSymbols() throws IOException {
         List<Market> markets = MarketDataConfig.markets(bind("application-prod.yml").getHyperliquid().getMarkets());
 
-        assertThat(markets).hasSize(40);
+        assertThat(markets).hasSize(41);
         assertThat(markets).extracting(m -> m.symbol().code()).doesNotHaveDuplicates().doesNotContainNull();
+    }
+
+    @Test
+    void prodUsesTheTradingViewTickers_soMutesAndSignalHistoryKeepMatching() throws IOException {
+        // Tickery od uzytkownika 2026-11-28 (syminfo.ticker z wykresow TV). Kilka nie wynika z
+        // nazwy rynku na Hyperliquid i latwo je "poprawic" na zle — stad przypiete.
+        Map<String, String> symbolByCoin = new java.util.HashMap<>();
+        bind("application-prod.yml").getHyperliquid().getMarkets()
+                .forEach(e -> symbolByCoin.put(e.getCoin(), e.getSymbol()));
+
+        assertThat(symbolByCoin).contains(
+                Map.entry("BTC", "BTCUSD"),
+                Map.entry("xyz:XYZ100", "XYZ100USDC.P"),
+                Map.entry("xyz:ANT", "ANTUSDC.P"),
+                Map.entry("xyz:SMSN", "005930"),
+                Map.entry("TAO", "TAOBUSD"),
+                Map.entry("ASTER", "ASTER2USD"),
+                Map.entry("SKY", "SKY2USD"),
+                Map.entry("PENGU", "PENGUPUDUSD"),
+                Map.entry("LIT", "LITLUSD"),
+                Map.entry("PURR", "PURRUSDC"),
+                Map.entry("kPEPE", "PEPEUSD"),
+                Map.entry("kFLOKI", "FLOKIUSD"));
     }
 
     @Test
