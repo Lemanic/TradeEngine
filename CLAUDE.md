@@ -168,8 +168,8 @@ FVG status transitions (`CREATED → TOUCHED → FILLED → CONSUMED`) and the `
 The DTOs in `application/dto/` are tuned for specific Pine Script payloads, not generic alerts. The `Symbol`, `Timeframe`, `Direction`, `FvgKind` mappers (`fromCode` / `fromSignal` / `fromSignalType`) define the wire contract.
 
 A planned replacement — computing these signals in the app from Hyperliquid candles, so the paid
-TradingView plan can go — is in progress: candles are collected (stage 2), signals are not computed
-from them yet. Findings, the market list and the plan are in `docs/tradingview-to-hyperliquid.md`;
+TradingView plan can go — is in progress: candles are collected (stage 2) and divergences are
+computed from them in shadow mode, with `HL · ` alerts next to the `TV · ` ones (stage 3). Findings, the market list and the plan are in `docs/tradingview-to-hyperliquid.md`;
 see [Market data](#market-data-candles-from-hyperliquid) for the implementation.
 
 ### Market data (candles from Hyperliquid)
@@ -203,8 +203,33 @@ Things that are not obvious from the code:
 - `symbol` in the YAML must be the name TradingView sends today (`syminfo.ticker`) — mutes and
   signal history match it exactly. The prod names are an assumption until confirmed.
 
-**Deploy order:** `sql/market_candle_schema.sql` **before** the jar — prod runs `validate` and the
-entity is scanned whether the flag is on or off.
+**Deploy order:** `sql/market_candle_schema.sql` and `sql/shadow_divergence_schema.sql` **before**
+the jar — prod runs `validate` and the entities are scanned whether the flag is on or off.
+
+#### Divergences from candles (stage 3, shadow mode)
+
+`ClosedCandleListener` → `ShadowDivergenceService` computes the TradingView divergence algorithm on
+every closed candle M15…W1 and stores it in `shadow_divergence`; with `shadow.alerts: true` (prod)
+`ShadowDivergenceAlerts` runs the double-divergence strategy on those and sends `HL · …` messages
+next to the `TV · …` ones from webhooks. Not obvious from the code:
+
+- **The live divergence alerts come from "Wavetrend in Dynamic Zones"**, ported as
+  `domain/indicator/WavetrendDivergenceDetector` (wt1, pivots 5/1, no thresholds) — 80 of 80
+  production alerts reproduced to the candle on charts that share Hyperliquid's data.
+  `backtest/indicators/WtDivergenceDetector` is Cipher B and matches 2–15% of them; it is **not**
+  the alert source, whatever older notes say.
+- **Shadow divergences never go into `divergence_signal`.** The TV-fed `DoubleDivergenceScenario`
+  pairs from that table, so one there would send a real alert. The second strategy instance reads
+  `shadow_divergence` through `ShadowDivergenceSignals`.
+- **Neither `ShadowDivergenceSignals` nor the second `DoubleDivergenceScenario` is a bean**: a
+  second `DivergenceRepository` would break injection, and `ScenarioRegistry` builds a map by
+  `name()`, so a second scenario of the same name fails startup. `MarketDataConfigTest` pins both.
+- **Do not use `PriceCandleUtils.hlc3` on these prices** — it rounds to 8 decimal places, and
+  `kPEPE` per token is ~0.000004. `ShadowDivergenceService.hlc3` keeps 16 significant digits.
+- The warm-up (300 candles per timeframe from the database) emits nothing, and alerts are skipped
+  for candles that closed more than 15 minutes ago — a restart or a gap fill never replays alerts.
+- Mutes apply to both sides: `scenarioName` stays `DOUBLE_DIVERGENCE_STRATEGY`, only the
+  description gets the prefix.
 
 ### Alert mutes (runtime, per strategy and pair)
 
@@ -1013,8 +1038,8 @@ The Telegram fill alerts follow the same shape in a `fill/` sub-package (`domain
 only Spring entry points are `config/FillAlertConfig` and `adapter/inbound/FillAlertScheduler`.
 
 Candles follow the same shape in a `candle/` sub-package (`domain/model/candle`, `domain/port/candle`,
-`application/service/candle`, `adapter/outbound/persistence/candle`) and share
-`adapter/outbound/hyperliquid` — see [Market data](#market-data-candles-from-hyperliquid). Their only
+`application/service/candle`, `adapter/outbound/persistence/candle`), with the indicators in
+`domain/indicator`, and share `adapter/outbound/hyperliquid` — see [Market data](#market-data-candles-from-hyperliquid). Their only
 Spring entry points are `config/MarketDataConfig` and `adapter/inbound/CandleCollectionRunner`; the
 schema is `sql/market_candle_schema.sql`.
 

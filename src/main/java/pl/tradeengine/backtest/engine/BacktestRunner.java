@@ -2,7 +2,7 @@ package pl.tradeengine.backtest.engine;
 
 import lombok.extern.slf4j.Slf4j;
 import pl.tradeengine.backtest.indicators.FvgDetector;
-import pl.tradeengine.backtest.indicators.WaveTrendIndicator;
+import pl.tradeengine.domain.indicator.WaveTrendIndicator;
 import pl.tradeengine.backtest.loader.CandleTimeline;
 import pl.tradeengine.backtest.repository.InMemoryBiasRepository;
 import pl.tradeengine.backtest.repository.InMemoryFvgRepository;

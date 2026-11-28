@@ -11,6 +11,7 @@ import pl.tradeengine.domain.model.candle.CandleBuckets;
 import pl.tradeengine.domain.model.candle.Market;
 import pl.tradeengine.domain.port.candle.CandleRepository;
 import pl.tradeengine.domain.port.candle.CandleSource;
+import pl.tradeengine.domain.port.candle.ClosedCandleListener;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -49,15 +50,29 @@ public class CandleCollectionService {
     private final Clock clock;
     private final int historyCandles;
     private final Map<Timeframe, Duration> retention;
+    private final ClosedCandleListener listener;
+    private final int warmUpCandles;
     private final Map<Symbol, MarketState> states = new HashMap<>();
 
     public CandleCollectionService(CandleRepository repository, CandleSource source, Clock clock,
                                    int historyCandles, Map<Timeframe, Duration> retention) {
+        this(repository, source, clock, historyCandles, retention, ClosedCandleListener.NONE, 0);
+    }
+
+    /**
+     * @param listener      dostaje historię po rozgrzewce rynku ({@code warmUpCandles} świec na interwał)
+     *                      i potem każdą zamkniętą świecę
+     */
+    public CandleCollectionService(CandleRepository repository, CandleSource source, Clock clock,
+                                   int historyCandles, Map<Timeframe, Duration> retention,
+                                   ClosedCandleListener listener, int warmUpCandles) {
         this.repository = repository;
         this.source = source;
         this.clock = clock;
         this.historyCandles = historyCandles;
         this.retention = Map.copyOf(retention);
+        this.listener = listener;
+        this.warmUpCandles = warmUpCandles;
     }
 
     /**
@@ -100,6 +115,35 @@ public class CandleCollectionService {
             rebuildFromD1(market, tf);
         }
         states.put(symbol, primedState(market, now));
+        warmUpListener(symbol, now);
+    }
+
+    /**
+     * Historia dla wskaźników — bez emitowania, także świec zamkniętych w czasie, gdy aplikacja nie
+     * działała: alert sprzed restartu byłby spóźniony i mógłby zdublować ten, który już poszedł.
+     */
+    private void warmUpListener(Symbol symbol, Instant now) {
+        if (warmUpCandles <= 0) {
+            return;
+        }
+        for (Timeframe tf : collectedTimeframes()) {
+            Instant from = now.minus(tf.getDuration().multipliedBy(warmUpCandles));
+            try {
+                listener.warmUp(symbol, tf, repository.findFrom(symbol, tf, from));
+            } catch (RuntimeException e) {
+                log.error("Rozgrzewka wskaznikow {} {} nie udala sie: {}", symbol.code(), tf, e.toString(), e);
+            }
+        }
+    }
+
+    private void notifyListener(Candle candle) {
+        try {
+            listener.onClosed(candle);
+        } catch (RuntimeException e) {
+            // Wskaźniki nie mogą zatrzymać zbierania świec — świeca jest już zapisana.
+            log.error("Wskazniki na {} {} {} nie policzone: {}", candle.symbol().code(), candle.timeframe(),
+                    candle.openTime(), e.toString(), e);
+        }
     }
 
     /**
@@ -156,16 +200,19 @@ public class CandleCollectionService {
     private void process(Market market, MarketState state, Candle m5) {
         repository.saveAll(List.of(m5));
         state.lastM5 = m5.openTime();
+        notifyListener(m5);
         for (AggregatedCandle aggregated : state.fromM5.add(m5)) {
             Optional<Candle> higher = trustworthy(market, aggregated);
             if (higher.isEmpty()) {
                 continue;
             }
             repository.saveAll(List.of(higher.get()));
+            notifyListener(higher.get());
             if (higher.get().timeframe() == Timeframe.D1) {
                 for (AggregatedCandle derived : state.fromD1.add(higher.get())) {
                     if (derived.complete()) {
                         repository.saveAll(List.of(derived.candle()));
+                        notifyListener(derived.candle());
                     } else {
                         log.warn("Pomijam niepelna {} {} {} — brakuje D1", derived.candle().timeframe(),
                                 market.symbol().code(), derived.candle().openTime());

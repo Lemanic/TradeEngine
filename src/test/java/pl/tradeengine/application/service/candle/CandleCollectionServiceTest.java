@@ -330,6 +330,112 @@ class CandleCollectionServiceTest {
         assertThat(repository.all(BTC.symbol(), Timeframe.H1)).hasSize(h1Before);
     }
 
+    // --- sluchacz zamknietych swiec (wskazniki, etap 3) ---
+
+    /** Zapisuje, co dostal: rozgrzewki (interwal -> liczba swiec) i kolejne zamkniete swiece. */
+    private static final class RecordingListener implements pl.tradeengine.domain.port.candle.ClosedCandleListener {
+        final Map<Timeframe, List<Candle>> warmUps = new java.util.EnumMap<>(Timeframe.class);
+        final List<Candle> closed = new ArrayList<>();
+        boolean failOnClose;
+
+        @Override
+        public void warmUp(Symbol symbol, Timeframe timeframe, List<Candle> history) {
+            warmUps.put(timeframe, history);
+        }
+
+        @Override
+        public void onClosed(Candle candle) {
+            closed.add(candle);
+            if (failOnClose) {
+                throw new IllegalStateException("wskaznik sie wywrocil");
+            }
+        }
+    }
+
+    private CandleCollectionService serviceWith(RecordingListener listener) {
+        return new CandleCollectionService(repository, exchange, clock, 5000,
+                Map.of(Timeframe.M5, Duration.ofDays(30)), listener, 300);
+    }
+
+    @Test
+    void afterCatchUpTheListenerGetsHistoryForEveryTimeframe_andNothingAsClosed() {
+        RecordingListener listener = new RecordingListener();
+
+        serviceWith(listener).catchUp(BTC);
+
+        assertThat(listener.closed).as("rozgrzewka nic nie emituje").isEmpty();
+        assertThat(listener.warmUps.keySet()).containsExactlyInAnyOrderElementsOf(CandleCollectionService.collectedTimeframes());
+        listener.warmUps.forEach((tf, history) -> {
+            assertThat(history).as(tf.name()).hasSizeLessThanOrEqualTo(300).isSortedAccordingTo(
+                    java.util.Comparator.comparing(Candle::openTime));
+            if (!history.isEmpty()) {
+                assertThat(history.get(history.size() - 1)).as(tf.name())
+                        .isEqualTo(repository.all(BTC.symbol(), tf).get(repository.all(BTC.symbol(), tf).size() - 1));
+            }
+        });
+        // 300 godzin wstecz od 13:47 to pelne H1 od 14:00 sprzed 12,5 dnia do 12:00 dzis: 299 swiec
+        assertThat(listener.warmUps.get(Timeframe.H1)).hasSize(299);
+    }
+
+    @Test
+    void aRestartWarmsUpWithWhatClosedWhileTheAppWasDown_butEmitsNoneOfIt() {
+        service.catchUp(BTC);
+        clock.advance(Duration.ofHours(5));
+        exchange.tradeUntilNow();
+        RecordingListener listener = new RecordingListener();
+
+        serviceWith(listener).catchUp(BTC);
+
+        assertThat(listener.closed).isEmpty();
+        assertThat(listener.warmUps.get(Timeframe.H1)).last()
+                .satisfies(h1 -> assertThat(h1.openTime()).isEqualTo(Instant.parse("2026-11-28T17:00:00Z")));
+    }
+
+    @Test
+    void liveEveryStoredCandleReachesTheListener_inTimeOrderPerTimeframe() {
+        RecordingListener listener = new RecordingListener();
+        CandleCollectionService live = serviceWith(listener);
+        live.catchUp(BTC);
+
+        while (live.lastM5(BTC).orElseThrow().isBefore(Instant.parse("2026-11-30T00:00:00Z"))) {
+            Instant open = live.lastM5(BTC).orElseThrow().plus(M5);
+            clock.set(open.plus(M5).plusSeconds(5));
+            exchange.tradeUntilNow();
+            live.onClosed(BTC, exchange.m5At(open));
+        }
+
+        for (Timeframe tf : CandleCollectionService.collectedTimeframes()) {
+            List<Candle> got = listener.closed.stream().filter(c -> c.timeframe() == tf).toList();
+            List<Candle> stored = repository.all(BTC.symbol(), tf);
+            assertThat(got).as(tf.name()).isSortedAccordingTo(java.util.Comparator.comparing(Candle::openTime));
+            assertThat(got).as(tf.name()).doesNotHaveDuplicates();
+            assertThat(stored).as(tf.name()).containsAll(got);
+        }
+        // poniedzialkowa W1 23.11 domknieta niedzielna D1 dociera do sluchacza
+        assertThat(listener.closed).anySatisfy(c -> {
+            assertThat(c.timeframe()).isEqualTo(Timeframe.W1);
+            assertThat(c.openTime()).isEqualTo(Instant.parse("2026-11-23T00:00:00Z"));
+        });
+        // H1 od 28.11 13:00 (domknieta na zywo o 14:00) do 29.11 23:00: 11 + 24
+        assertThat(listener.closed).filteredOn(c -> c.timeframe() == Timeframe.H1).hasSize(35);
+    }
+
+    @Test
+    void aFailingListenerDoesNotStopTheCollection() {
+        RecordingListener listener = new RecordingListener();
+        listener.failOnClose = true;
+        CandleCollectionService live = serviceWith(listener);
+        live.catchUp(BTC);
+        Instant open = live.lastM5(BTC).orElseThrow().plus(M5);
+        clock.set(open.plus(M5).plusSeconds(5));
+        exchange.tradeUntilNow();
+
+        live.onClosed(BTC, exchange.m5At(open));
+
+        assertThat(live.lastM5(BTC)).contains(open);
+        assertThat(repository.all(BTC.symbol(), Timeframe.M5)).last().isEqualTo(exchange.m5At(open));
+    }
+
     @Test
     void collectsTheTimeframesTheStrategiesNeed() {
         assertThat(CandleCollectionService.collectedTimeframes()).containsExactly(

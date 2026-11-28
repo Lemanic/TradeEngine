@@ -1,4 +1,4 @@
-package pl.tradeengine.backtest.indicators.commons;
+package pl.tradeengine.domain.indicator;
 
 public class EMA {
 

@@ -116,8 +116,10 @@ chart.
 
 - `BacktestApplication` runs both Grinder scenarios.
 - `DoubleDivergenceBacktest [timeframe] [asset]` runs the double-divergence strategy on one
-  timeframe. Divergences are recomputed from the candles by a 1:1 port of the VuManChu Cipher B
-  WaveTrend divergence logic, the indicator that produces the live alerts.
+  timeframe. Divergences are recomputed from the candles by a 1:1 port of the "Wavetrend in Dynamic
+  Zones" divergence logic, the indicator that produces the live alerts — checked against 90 days of
+  production alerts: 80 of 80 reproduced to the candle on charts that share Hyperliquid's data.
+  (Until 2026-11-28 this used a Cipher B port, which turned out to be a different signal.)
 - `scripts/forward_returns.py <csv> <pine> <bar-hours>` measures what the exported signals did
   next, against random entries (see below).
 

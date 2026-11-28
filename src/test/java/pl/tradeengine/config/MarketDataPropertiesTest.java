@@ -79,6 +79,23 @@ class MarketDataPropertiesTest {
     }
 
     @Test
+    void prodComputesDivergencesAndSendsHyperliquidAlertsNextToTradingView() throws IOException {
+        MarketDataProperties.Shadow shadow = bind("application-prod.yml").getHyperliquid().getShadow();
+
+        assertThat(shadow.isDivergences()).isTrue();
+        assertThat(shadow.isAlerts()).isTrue();
+        // M15/M30 bez alertow HL: na TV nie bylo tam alertow dywergencji, nie ma z czym porownac
+        assertThat(shadow.getAlertTimeframes()).doesNotContain(Timeframe.M15, Timeframe.M30)
+                .contains(Timeframe.H1, Timeframe.H8, Timeframe.D1, Timeframe.D2, Timeframe.D3, Timeframe.W1);
+    }
+
+    @Test
+    void hyperliquidAlertsAreOffUnlessAProfileTurnsThemOn() throws IOException {
+        assertThat(new MarketDataProperties.Shadow().isAlerts()).isFalse();
+        assertThat(bind("application-dev.yml").getHyperliquid().getShadow().isAlerts()).isFalse();
+    }
+
+    @Test
     void onlyTheThousandTokenMarketsHaveAMultiplier() throws IOException {
         for (MarketDataProperties.MarketEntry entry : bind("application-prod.yml").getHyperliquid().getMarkets()) {
             BigDecimal expected = entry.getCoin().startsWith("k") ? new BigDecimal("0.001") : BigDecimal.ONE;

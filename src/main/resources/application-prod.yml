@@ -221,6 +221,12 @@ portfolio:
 market-data:
   hyperliquid:
     enabled: true
+    # Etap 3: dywergencje Wavetrend DZ ze świec do shadow_divergence (sql/shadow_divergence_schema.sql
+    # przed jarką) i alerty na Telegram z przedrostkiem "HL ·" obok tych z TradingView — żeby widzieć
+    # na żywo, czy się nakładają. Te same reguły strategii i te same wyciszenia co dla TV.
+    shadow:
+      divergences: true
+      alerts: true
     # Zawsze perpy Hyperliquid (decyzja 2026-11-28 — alerty służą do rozgrywania dynamicznego).
     # symbol = ticker z TradingView (syminfo.ticker), pod którym dziś przychodzą alerty —
     # wyciszenia i historia sygnałów są dopasowywane dokładnie po tej nazwie. Lista od

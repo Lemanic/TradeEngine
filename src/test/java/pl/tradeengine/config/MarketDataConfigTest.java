@@ -11,7 +11,12 @@ import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidCandleSource;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidCandleStream;
 import pl.tradeengine.application.service.candle.CandleCollectionService;
 import pl.tradeengine.domain.model.candle.Market;
+import pl.tradeengine.application.service.candle.ShadowDivergenceService;
+import pl.tradeengine.domain.port.DivergenceRepository;
 import pl.tradeengine.domain.port.candle.CandleRepository;
+import pl.tradeengine.domain.port.candle.ClosedCandleListener;
+import pl.tradeengine.domain.port.candle.ShadowDivergenceRepository;
+import pl.tradeengine.domain.scenario.Scenario;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -55,6 +60,44 @@ class MarketDataConfigTest {
     }
 
     @Nested
+    @SpringBootTest(properties = {"market-data.hyperliquid.enabled=true", "market-data.hyperliquid.shadow.alerts=true"})
+    @ActiveProfiles("test")
+    class WhenHyperliquidAlertsAreOn {
+
+        @Autowired
+        private ApplicationContext context;
+
+        @Test
+        void computesDivergencesFromTheCandles() {
+            assertThat(context.getBean(ClosedCandleListener.class)).isInstanceOf(ShadowDivergenceService.class);
+        }
+
+        @Test
+        void theSecondStrategyInstanceLivesOutsideSpring_soNothingIsDuplicated() {
+            // Drugi DivergenceRepository rozjechalby wstrzykiwanie w WebhookProcessingService, a drugi
+            // Scenario o tej samej nazwie wywrocilby ScenarioRegistry (toMap po name()).
+            assertThat(context.getBeansOfType(DivergenceRepository.class)).hasSize(1);
+            assertThat(context.getBeansOfType(Scenario.class).values())
+                    .filteredOn(s -> s.name().equals("DOUBLE_DIVERGENCE_STRATEGY")).hasSize(1);
+            assertThat(context.getBeansOfType(ShadowDivergenceRepository.class)).hasSize(1);
+        }
+    }
+
+    @Nested
+    @SpringBootTest(properties = {"market-data.hyperliquid.enabled=true", "market-data.hyperliquid.shadow.divergences=false"})
+    @ActiveProfiles("test")
+    class WhenDivergencesAreOff {
+
+        @Autowired
+        private ApplicationContext context;
+
+        @Test
+        void collectsCandlesWithoutComputingAnything() {
+            assertThat(context.getBean(ClosedCandleListener.class)).isSameAs(ClosedCandleListener.NONE);
+        }
+    }
+
+    @Nested
     @SpringBootTest
     @ActiveProfiles("test")
     class WhenDisabled {
@@ -68,6 +111,8 @@ class MarketDataConfigTest {
             assertThat(context.getBeansOfType(CandleCollectionRunner.class)).isEmpty();
             assertThat(context.getBeansOfType(HyperliquidCandleStream.class)).isEmpty();
             assertThat(context.getBean(CandleRepository.class)).isNotNull();
+            assertThat(context.getBean(ShadowDivergenceRepository.class)).isNotNull();
+            assertThat(context.getBeansOfType(ClosedCandleListener.class)).isEmpty();
         }
     }
 

@@ -10,8 +10,10 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Zbieranie świec z Hyperliquid — etap 2 migracji z TradingView
@@ -66,6 +68,36 @@ public class MarketDataProperties {
                 Timeframe.M30, Duration.ofDays(365)));
 
         private List<MarketEntry> markets = new ArrayList<>();
+
+        private Shadow shadow = new Shadow();
+    }
+
+    /**
+     * Etap 3: dywergencje Wavetrend DZ liczone ze świec, obok tych z TradingView. Zapis do
+     * {@code shadow_divergence} jest zawsze, gdy {@code divergences} jest włączone; alerty na Telegram
+     * z przedrostkiem {@code HL ·} — tylko przy {@code alerts: true}.
+     */
+    @Getter
+    @Setter
+    public static class Shadow {
+
+        private boolean divergences = true;
+
+        private boolean alerts = false;
+
+        /**
+         * Na których interwałach wysyłać alerty HL. Domyślnie bez M15 i M30: TradingView nie miał tam
+         * w ostatnich 90 dniach ani jednego alertu dywergencji, więc nie byłoby z czym porównać,
+         * a byłoby najwięcej wiadomości. Interwał musi też być w {@code app.strategies}.
+         */
+        private Set<Timeframe> alertTimeframes = EnumSet.of(Timeframe.H1, Timeframe.H2, Timeframe.H4,
+                Timeframe.H8, Timeframe.H12, Timeframe.D1, Timeframe.D2, Timeframe.D3, Timeframe.W1);
+
+        /** Świeca zamknięta dawniej niż to — bez alertu (uzupełnione po przerwie), ale zapisana. */
+        private Duration maxAlertDelay = Duration.ofMinutes(15);
+
+        /** Ile świec historii na interwał rozgrzewa wskaźniki przy starcie. */
+        private int warmUpCandles = 300;
     }
 
     @Getter

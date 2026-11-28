@@ -665,17 +665,55 @@ nie zmienia.
   3. Sprawdzenie: `SELECT timeframe, count(*) FROM market_candle GROUP BY 1 ORDER BY 1;` —
      wszystkie 12 interwałów, M5 rośnie o 40 co 5 minut.
 
-**Etap 3 — dywergencje ze świec, w trybie cienia**
-- wskaźniki z `backtest/indicators` do warstwy domenowej (backtest dalej działa);
-- **port dywergencji Wavetrend DZ** (wt1, piwoty 5/1, poprzedni piwot 2–100 świec, bez progów) —
-  jedyny algorytm; Cipher B dla dywergencji odpada (porównanie wyżej), zostaje dla momentum;
-- testy portu na prawdziwych danych: alerty TV z `XYZ100USDC.P`/`ANTUSDC.P`/`SPCXUSDC.P` (te same
-  dane co HL) jako oczekiwany wynik — 80 sygnałów co do świecy;
-- `DoubleDivergenceBacktest` przestawiony na nowy port, poprawka zdania w README;
-- liczenie na zamkniętych świecach 11 interwałów strategii, wyniki do `shadow_divergence`
-  (**nigdy do `divergence_signal`** — tam strategia szuka pary);
-- skrypt porównania w `sql/` i **krótki** okres cienia na żywo (kilka dni zamiast 1–2 tygodni):
-  algorytm jest już potwierdzony na historii, cień sprawdza tylko ścieżkę na żywo.
+**Etap 3 — dywergencje ze świec, w trybie cienia, z alertami HL obok TV** — ✅ **zrobione 2026-11-28** (bez commita)
+- `domain/indicator`: `WaveTrendIndicator`, `EMA`, `SMA` przeniesione z `backtest/indicators`
+  (bez logów diagnostycznych — 41 rynków × 11 interwałów to tysiące linii przy starcie) i nowy
+  **`WavetrendDivergenceDetector`** — port 1:1 Wavetrend DZ (wt1, piwoty 5/1, poprzedni piwot
+  2–100 świec, bez progów, tylko regularne). `WtDivergenceDetector` (Cipher B) zostaje w
+  `backtest` z dopiskiem, że to nie jest źródło alertów.
+- `DoubleDivergenceBacktest` liczy nowym portem; README poprawione.
+- `CandleCollectionService` dostał `ClosedCandleListener`: po rozgrzewce rynku historia z bazy
+  (300 świec na interwał, **bez emitowania** — restart niczego nie powtarza, także świec
+  zamkniętych w czasie przestoju), potem każda zapisana świeca. Błąd słuchacza nie zatrzymuje
+  zbierania.
+- `ShadowDivergenceService`: WaveTrend + detektor na rynek i interwał (M15…W1), każda
+  dywergencja do **`shadow_divergence`** (wt1 i ceny obu piwotów, świeca piwotu). **`hlc3` liczone
+  bez obcinania** — `PriceCandleUtils.hlc3` ucina do 8 miejsc po przecinku, a PEPE za sztukę to
+  ~0.000004: WaveTrend liczyłby śmieci.
+- `ShadowDivergenceAlerts`: **druga instancja `DoubleDivergenceScenario`** na
+  `ShadowDivergenceSignals` (widok `shadow_divergence` jako `DivergenceRepository`, nie bean) —
+  ta sama reguła (para M15–H4, pojedyncza od H8), wysyłka przez `AlertDispatchService`, czyli **te
+  same wyciszenia** (`scenarioName` bez zmian). Nie wysyła: poza `alert-timeframes` (domyślnie
+  H1–W1, bez M15/M30 — TV nie miał tam alertów), gdy strategia jest wyłączona albo nie ma interwału
+  w `app.strategies`, oraz dla świecy zamkniętej dawniej niż 15 min (uzupełnienie po przerwie).
+- **Przedrostki źródła w wiadomościach:** `TV · …` dla wszystkiego z webhooków
+  (`WebhookProcessingService.SOURCE_PREFIX`), `HL · …` dla alertów z Hyperliquid.
+- Wyciszenie blokuje tylko wysyłkę: dywergencje zapisują się po obu stronach
+  (`divergence_signal`, `shadow_divergence`), wyciszony alert zostawia `🔇 MUTED` w logu.
+- `sql/shadow_divergence_schema.sql` (unikalność rynek+interwał+kierunek+świeca) i
+  `sql/shadow_divergence_compare.sql` (podsumowanie per interwał i lista wiersz po wierszu: ZGODNE,
+  ZGODNE_1_SWIECA, TYLKO_TV, TYLKO_HL) — oba sprawdzone na Postgresie 15, schemat też przez
+  Hibernate `validate`.
+- Testy (637 w raportach): `WavetrendDivergenceDetectorTest` (**80/80 alertów TV co do świecy** na
+  danych z `HYPERLIQUID:`, jedyna nadwyżka to zgubiony webhook XYZ100 H4 24.10), syntetyczne
+  granice; `ShadowDivergenceServiceTest` (seria XYZ100 H1 = 30 alertów TV, rozgrzewka cicha, ceny
+  rzędu 10⁻⁹ dają to samo), `ShadowDivergenceAlertsTest` (para/pojedyncza, okno 35 świec, kierunek,
+  interwały, wyłączona strategia, stara świeca, wyciszenie całej pary i interwału, D2/D3/W1),
+  `ShadowDivergenceSignalsTest`, `ShadowDivergencePersistenceAdapterTest` (`@DataJpaTest`),
+  słuchacz w `CandleCollectionServiceTest`, `MarketDataConfigTest` (jeden `DivergenceRepository`,
+  jedna strategia o tej nazwie w kontekście).
+- Testy mutacyjne (reguła zepsuta → testy padają, wszystkie 10 sprawdzone): wt2 zamiast wt1,
+  potwierdzenie 2 świecami, brak granicy 100 świec, bycza bez warunku ceny, `hlc3` obcięte do 8
+  miejsc, alerty ze starych świec, brak `HL ·`, alert mimo wyłączonej strategii, rozgrzewka
+  emitująca świece, brak `TV ·`.
+- **Wdrożenie na prod, w tej kolejności:**
+  1. `sql/shadow_divergence_schema.sql` — **przed** jarką (`validate`, encja skanowana zawsze).
+  2. Jarka. Restart z bazą świec z etapu 2 trwa chwilę; w logu `Alerty HL wlaczone na [...]`.
+  3. Na Telegramie od razu: `TV · …` jak dotąd i `HL · …` obok. Dobry znak — pary o tej samej
+     treści po przedrostku, kilka-kilkanaście sekund od siebie.
+  4. Po kilku dniach `sql/shadow_divergence_compare.sql`; oczekiwane ~92% zgodnych na `CRYPTO:`,
+     ~100% na `XYZ100USDC.P`/`ANTUSDC.P`/`SPCXUSDC.P`. `GOLD` i `005930` pomijać.
+- Czego nie robi: nie zasila strategii TV, nie liczy momentum/ceny/FVG (etap 4), nic nie wyłącza.
 
 **Etap 4 — momentum, cena, FVG w trybie cienia**
 - momentum tylko na H1, H4, D1, W1 (pułapka `BIAS_TIMEFRAMES`, patrz wyżej);

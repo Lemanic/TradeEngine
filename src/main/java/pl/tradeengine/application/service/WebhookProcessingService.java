@@ -253,9 +253,25 @@ public class WebhookProcessingService {
         );
     }
 
+    /**
+     * Przedrostek alertów z webhooków TradingView. Od etapu 3 migracji obok nich idą alerty liczone ze
+     * świec Hyperliquid ({@code HL · }, {@code ShadowDivergenceAlerts}) — po pierwszym słowie widać,
+     * skąd przyszła wiadomość.
+     */
+    public static final String SOURCE_PREFIX = "TV · ";
+
     private void process(DomainEvent event) {
         List<AlertToSend> alerts = scenarioEngine.onEvent(event);
-        alertDispatchService.dispatch(alerts);
+        if (alerts == null || alerts.isEmpty()) {
+            return;
+        }
+        alertDispatchService.dispatch(alerts.stream().map(WebhookProcessingService::labelled).toList());
+    }
+
+    private static AlertToSend labelled(AlertToSend alert) {
+        return new AlertToSend(alert.getSymbol(), alert.getDirection(), alert.getScenarioName(), alert.getTimeframe(),
+                alert.getEntryPrice(), alert.getStopLoss(), alert.getTakeProfit(),
+                SOURCE_PREFIX + alert.getDescription(), alert.getTimestamp());
     }
 
     private FvgZone mapDtoToFvgZone(FvgAlertDto dto) {

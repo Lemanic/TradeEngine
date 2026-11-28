@@ -1,4 +1,4 @@
-package pl.tradeengine.backtest.indicators.commons;
+package pl.tradeengine.domain.indicator;
 
 import java.util.LinkedList;
 import java.util.Deque;

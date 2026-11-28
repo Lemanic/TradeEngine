@@ -144,7 +144,15 @@ class WebhookProcessingServiceHandleMomentumAlertTest {
 
         loud.service.handleMomentumAlert(TestFixtures.momentumAlert(Timeframe.H1, "BULLISH"));
 
-        assertThat(loud.publisher.allAlerts()).containsExactly(alert);
+        // Ten sam alert, z przedrostkiem zrodla — kopia, wiec porownujemy pola, nie obiekt.
+        assertThat(loud.publisher.allAlerts()).singleElement().satisfies(sent -> {
+            assertThat(sent.getDescription()).isEqualTo(WebhookProcessingService.SOURCE_PREFIX + alert.getDescription());
+            assertThat(sent.getScenarioName()).isEqualTo(alert.getScenarioName());
+            assertThat(sent.getSymbol()).isEqualTo(alert.getSymbol());
+            assertThat(sent.getTimeframe()).isEqualTo(alert.getTimeframe());
+            assertThat(sent.getDirection()).isEqualTo(alert.getDirection());
+            assertThat(sent.getTimestamp()).isEqualTo(alert.getTimestamp());
+        });
     }
 
     @Test
