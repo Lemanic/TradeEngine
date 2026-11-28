@@ -167,6 +167,10 @@ FVG status transitions (`CREATED → TOUCHED → FILLED → CONSUMED`) and the `
 
 The DTOs in `application/dto/` are tuned for specific Pine Script payloads, not generic alerts. The `Symbol`, `Timeframe`, `Direction`, `FvgKind` mappers (`fromCode` / `fromSignal` / `fromSignalType`) define the wire contract.
 
+A planned replacement — computing these signals in the app from Hyperliquid candles, so the paid
+TradingView plan can go — is researched but not implemented. Findings, the market list and the
+plan are in `docs/tradingview-to-hyperliquid.md`.
+
 ### Alert mutes (runtime, per strategy and pair)
 
 YAML still decides which strategies exist and on which timeframes; on top of it, rules in the

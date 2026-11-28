@@ -1,2 +1,2 @@
-# forward_returns.py uses the Python standard library only (tested with Python 3.12.10),
-# so there is nothing to install. Add pinned third-party packages here if that changes.
+# forward_returns.py and hyperliquid_markets.py use the Python standard library only (tested with
+# Python 3.12.10), so there is nothing to install. Add pinned third-party packages here if that changes.
