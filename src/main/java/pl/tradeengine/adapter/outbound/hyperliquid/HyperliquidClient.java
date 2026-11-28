@@ -4,6 +4,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.CandleEntry;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.ClearinghouseState;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.DelegatorSummary;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.Fill;
@@ -76,6 +77,20 @@ public class HyperliquidClient {
         return post(baseUrl, "orderStatus",
                 Map.of("type", "orderStatus", "user", address, "oid", oid),
                 OrderStatus.class);
+    }
+
+    /**
+     * Świece jednego rynku z przedziału {@code [startTimeMs, endTimeMs]}. Hyperliquid oddaje
+     * najwyżej <b>5000 najnowszych</b> — starszych z API nie da się pobrać, także stronicując.
+     * Waży 20 plus 1 za każde 60 zwróconych świec.
+     */
+    public CandleEntry[] candleSnapshot(String baseUrl, String coin, String interval,
+                                        long startTimeMs, long endTimeMs) {
+        return post(baseUrl, "candleSnapshot",
+                Map.of("type", "candleSnapshot",
+                        "req", Map.of("coin", coin, "interval", interval,
+                                "startTime", startTimeMs, "endTime", endTimeMs)),
+                CandleEntry[].class);
     }
 
     /** Słownik rynków spot — jedyne, po co go czytamy, to zamiana {@code "@107"} na tickera. */

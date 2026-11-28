@@ -289,10 +289,10 @@ po REST to zły pomysł: o 00:00 UTC zamyka się wszystko naraz (40 × 9 × 21 �
 REST zostaje w wariancie B tylko do:
 
 - **uzupełnienia dziury po zerwaniu połączenia** — jednorazowo ~840 wagi;
-- **rozgrzewki przy starcie** — historia na wszystkie interwały ≈ **10 000 wagi**. Przy
-  ograniczniku na ~połowę limitu (żeby fille dalej działały) to **15–20 min**. Waga zależy
-  głównie od liczby zapytań (bazowe 20), nie od liczby świec, więc „brać mniej świec” niewiele
-  daje.
+- **pierwszej rozgrzewki** — 9 zapytań na rynek (M5…D1), większość po 5000 świec, czyli
+  20 + 84 wagi. Razem ~800 wagi na rynek, **~32 000 dla 40 rynków — ok. 35–40 minut** przy
+  budżecie 900/min. (Wcześniejsza wersja tego dokumentu podawała ~10 000 i 15–20 min — zaniżone,
+  bo pomijało wagę za zwrócone świece.) Zdarza się raz: potem świece są w bazie.
 
 **Zapis zamkniętych świec w bazie** skraca restart do pobrania brakującego kawałka (< 1 min) —
 decyzja i szczegóły w [Zapis świec w bazie](#zapis-świec-w-bazie).
@@ -378,11 +378,11 @@ start → wczytaj ostatnie świece z bazy → przelicz wskaźniki (bez emitowani
       → subskrybuj M5 i działaj dalej
 ```
 
-Kilka zapytań zamiast ~10 000 wagi. Wyjątek: przerwa dłuższa niż 17 dni — brakujących M5 na HL
+Jedno zapytanie na rynek (~21 wagi) zamiast ~800. Wyjątek: przerwa dłuższa niż 17 dni — brakujących M5 na HL
 już nie ma, więc wyższe interwały uzupełniamy natywnie, a dziura w M5 zostaje (nie przeszkadza:
 M5 służy tylko do bieżącej ceny).
 
-**Pierwsze uruchomienie** to jedyna pełna rozgrzewka (15–20 min przy ograniczniku na pół limitu).
+**Pierwsze uruchomienie** to jedyna pełna rozgrzewka (~35–40 min przy budżecie 900/min).
 
 ### Efekt uboczny: dane do backtestów
 
@@ -396,13 +396,30 @@ osobnego pobierania. **Na start przejścia FVG zostają na zamknięciu M5** (tak
 `/price`), żeby dało się porównać z TV. Sprawdzanie przy każdej transakcji (dotknięcie
 wykryte natychmiast) to późniejsza opcja — zmienia zachowanie strategii.
 
-## Proponowany kształt w aplikacji
+## Kształt w aplikacji
+
+Etap 2 (zbieranie świec) jest zaimplementowany; od etapu 3 dochodzą wskaźniki.
 
 ```
-HyperliquidCandleStream (WebSocket, subskrypcja 5m na każdy rynek)
-  + HyperliquidCandleSource (REST candleSnapshot: rozgrzewka, uzupełnianie dziur; na HyperliquidClient)
-  → CandleAggregator            (M5 → M15 … D1, D1 → W1 od poniedziałku)
-  → LiveCandleProcessor         (stan WaveTrend / WtDivergenceDetector / FvgDetector na parę rynek × interwał)
+CandleCollectionRunner (adapter/inbound; SmartLifecycle; JEDEN wątek na wszystko)
+  ├─ start: CandleCollectionService.catchUp(rynek)  ← rozgrzewka/restart, potem dopiero strumień
+  ├─ HyperliquidCandleStream (adapter/outbound/hyperliquid; WebSocket 5m, ping, ponowne łączenie)
+  │     └─ onUpdate → CandleStreamTracker (application/service/candle)
+  │                    zamknięcie: zegarem (koniec + 5 s) albo przejściem na nową świecę
+  ├─ co 1 s: przegląd — zamknięcia zegarem; rynek milczący → fillGap (REST, raz na M5)
+  └─ co 6 h: retencja
+CandleCollectionService (application/service/candle)
+  ├─ zamknięta M5 → zapis → CandleAggregator M5 → M15…D1 → zapis
+  │                          niepełna (dziura) → natywna z HyperliquidCandleSource
+  └─ zamknięta D1 → CandleAggregator D1 → D2, D3 (od epoki), W1 (od poniedziałku) → zapis
+HyperliquidCandleSource (REST candleSnapshot; RequestWeightBudget 900/min)
+MarketCandlePersistenceAdapter → market_candle
+```
+
+Od etapu 3 (jeszcze nie ma):
+
+```
+zamknięta świeca dowolnego interwału → LiveCandleProcessor (WaveTrend / WtDivergenceDetector / FvgDetector)
        zamknięta M5           → odpowiednik handlePriceUpdate   (/price)
        WaveTrend cross        → handleMomentumAlert              (/momentum)
        dywergencja            → handleDivergence                 (/divergence)
@@ -417,23 +434,54 @@ HyperliquidCandleStream (WebSocket, subskrypcja 5m na każdy rynek)
   idą wyłącznie dla świec zamkniętych po starcie, więc restart niczego nie powtórzy.
 - Webhooki `/webhooks/*` zostają — jako zapasowe wejście albo do ręcznego testu.
 
-Szkic konfiguracji:
+Konfiguracja (prod: 40 rynków w `application-prod.yml`; interwały są stałe w kodzie, nie w YAML):
 
 ```yaml
 market-data:
   hyperliquid:
     enabled: true
-    shadow: true          # liczy i loguje, ale nie emituje zdarzeń — etap porównania z TV
-    timeframes: [M5, M15, M30, H1, H2, H4, H8, H12, D1, D2, D3, W1]
+    # domyślne: request-weight-per-minute 900, history-candles 5000, close-grace 5s,
+    # sweep-interval 1s, ping-interval 50s, max-reconnect-delay 60s, prune-interval 6h,
+    # retention {M5: 30d, M15: 365d, M30: 365d}
     markets:
       - { coin: TAO,        symbol: TAOUSDT }   # symbol = nazwa, pod którą dziś przychodzi z TV
       - { coin: xyz:XYZ100, symbol: XYZ100 }
-      - { coin: kPEPE,      symbol: PEPE, price-multiplier: 0.001 }
+      - { coin: kPEPE,      symbol: PEPEUSDT, price-multiplier: 0.001 }
 ```
 
 **`symbol` ma znaczenie**: wyciszenia (`alert_mute`, dopasowanie dokładne), historia dywergencji
 i strefy FVG są zapisane pod nazwami z TV. Bez mapowania `TAO` byłby nowym rynkiem obok
-`TAOUSDT`.
+`TAOUSDT`. **Nazwy w `application-prod.yml` to założenie** (`<COIN>USDT` dla krypto, bo tak
+wygląda `TAOUSDT` w notatkach SQL) — do potwierdzenia zapytaniem z [Otwarte pytania](#otwarte-pytania)
+przed etapem 3. Zmiana nazwy później to `UPDATE market_candle SET symbol = …`.
+
+### Strumień WebSocket — co pokazało nagranie
+
+Nagrane 2026-11-28 14:32–14:39 UTC, 4 rynki (BTC, `xyz:XYZ100`, kFLOKI, TRB); wycinek w
+`src/test/resources/hyperliquid/ws-candle-frames.txt`, odtwarzany w testach.
+
+- Aktualizacja przychodzi **przy każdej transakcji** i niesie **pełny stan świecy** od otwarcia
+  (OHLCV, `n`) — wystarczy pamiętać ostatnią; po ponownym połączeniu jedna aktualizacja daje
+  pełny stan trwającej świecy.
+- **Na granicy świecy nie przychodzi nic.** Nowa świeca pojawia się dopiero z pierwszą
+  transakcją: BTC po 0,5 s, `xyz:XYZ100` po 1,3 s, kFLOKI po 29 s, **TRB po 38 s**. Czekanie
+  na nią opóźniałoby rzadkie rynki o dziesiątki sekund — dlatego **zamykamy zegarem**, 5 s po
+  końcu świecy.
+- **Ostatnia aktualizacja przed granicą = świeca z `candleSnapshot`** — sprawdzone dla świecy
+  14:30 na wszystkich 4 rynkach (OHLC, wolumen i `n` identyczne). To jest podstawa zamykania
+  zegarem.
+- Po zerwaniu połączenia trwające świece są **porzucane** (zegar zamknąłby je z nieaktualnym
+  stanem), a brakujące M5 dociąga REST.
+- Po subskrypcji przychodzi `subscriptionResponse`, na `{"method":"ping"}` — `pong`. Ping co 50 s;
+  brak jakiejkolwiek wiadomości przez 100 s = połączenie martwe, zrywane i nawiązywane od nowa
+  (1 s, 2 s, 4 s… do 60 s).
+
+### Budżet wagi
+
+`RequestWeightBudget` — wiadro żetonów na 900/min (z limitu 1200/min/IP; reszta dla alertów
+o filach i portfela, które budżetu nie liczą). Waga płacona w dwóch ratach: 20 przed zapytaniem,
+1 za każde rozpoczęte 60 świec po odpowiedzi — liczenie z góry z zakresu zawyżałoby D1
+kilkukrotnie (5000 dni zakresu, ~1100 świec w odpowiedzi).
 
 ## Plan
 
@@ -480,15 +528,38 @@ nie zmienia.
   ```
   Pusto — nic do zrobienia. Wiersze — każdy CHECK trzeba odtworzyć z `D2` i `D3`.
 
-**Etap 2 — świece**
-- klient REST `candleSnapshot` z ogranicznikiem wagi (wspólny z alertami o filach);
-- WebSocket M5: wykrywanie zamknięcia po zmianie `t`, ponowne łączenie, uzupełnianie dziur;
-- składanie: M5 → M15 … D1; D1 → D2, D3 (od epoki), W1 (od poniedziałku);
-- tabela `market_candle` + skrypt w `sql/` (prod `validate`), retencja, rozgrzewka i restart z
-  bazy;
-- mapowanie `coin` → `symbol`, mnożnik dla `k*`;
-- testy: składanie (w tym granice D2/D3/W1), wykrywanie zamknięcia, `MockRestServiceServer`.
+**Etap 2 — świece** — ✅ **zrobione 2026-11-28** (bez commita). Kształt: [Kształt w aplikacji](#kształt-w-aplikacji).
+- REST `candleSnapshot` z budżetem wagi; WebSocket M5 z zamykaniem zegarem, pingiem i ponownym
+  łączeniem; składanie M5 → M15…D1 i D1 → D2, D3, W1; niepełna świeca zastępowana natywną;
+- `market_candle` + `sql/market_candle_schema.sql` (sprawdzony na Postgresie 15: Hibernate
+  `validate` przechodzi, zapis/nadpisanie/usuwanie działają), retencja, rozgrzewka, restart z bazy,
+  przestój > 17 dni (wyższe interwały natywnie);
+- 40 rynków w `application-prod.yml` (`enabled: true`), 3 w dev (`enabled: false`).
+- Testy (stan 591, było 481): `CandleAggregatorTest` (w tym **prawdziwa doba BTC** — H1 i D1
+  złożone z 288 M5 = natywne z HL), `CandleBucketsTest`, `CandleStreamTrackerTest` (odtwarza
+  **nagrane ramki**: świeca 14:30 oddana z wartościami równymi REST, TRB/kFLOKI zamknięte
+  zegarem o 14:35:05), `CandleCollectionServiceTest` (giełda-atrapa z 5000 świec historii:
+  pierwszy start, restart, przestój 20 dni, praca na żywo przez weekend do poniedziałkowej W1,
+  dziury, awarie, retencja — wszystko porównane z natywnymi świecami atrapy liczonymi
+  niezależnie od agregatora), `HyperliquidCandleSourceTest`, `RequestWeightBudgetTest`,
+  `HyperliquidCandleStreamTest`, `CandleCollectionRunnerTest`, `MarketCandlePersistenceAdapterTest`
+  (`@DataJpaTest`), `MarketDataPropertiesTest` (prawdziwe YAML), `MarketDataConfigTest`.
+- Testy mutacyjne (reguła zepsuta → testy padają, sprawdzone): W1 od czwartku, każda złożona
+  świeca „pełna”, zamykanie bez `grace`, brak wykrywania przestoju > 17 dni, brak porzucania
+  świec po zerwaniu, wolumen `k*` bez przeliczenia.
+- **Próba na żywo** (2026-11-28 14:59–15:05 UTC, jednorazowy test, potem usunięty): prawdziwy
+  Hyperliquid, BTC, kFLOKI i `xyz:XYZ100`, cały łańcuch bez Springa i bazy. Rozgrzewka 3 rynków po
+  300 świec: 5,5 s. **6 świec M5 zamkniętych na żywo zegarem = `candleSnapshot` co do OHLCV**, zero
+  różnic. Wyszedł jeden błąd, którego atrapy nie złapały: wiadomość w drodze po zatrzymaniu
+  trafiała do zamkniętego wątku (`RejectedExecutionException` w logu) — poprawione, z testami.
 - Nic jeszcze nie emituje zdarzeń — tylko zbiera i zapisuje świece.
+- **Wdrożenie na prod, w tej kolejności:**
+  1. `sql/market_candle_schema.sql` — **przed** jarką. Encję widzi `validate` zawsze, także przy
+     `enabled: false`, więc bez tabeli aplikacja nie wstanie.
+  2. Jarka. Pierwszy start pobiera historię ~35–40 min (log: `Zbieranie swiec: rozgrzewka gotowa`),
+     potem `Strumien swiec Hyperliquid polaczony, 40 rynkow`.
+  3. Sprawdzenie: `SELECT timeframe, count(*) FROM market_candle GROUP BY 1 ORDER BY 1;` —
+     wszystkie 12 interwałów, M5 rośnie o 40 co 5 minut.
 
 **Etap 3 — dywergencje w trybie cienia**
 - wskaźniki z `backtest/indicators` do warstwy domenowej (backtest dalej działa);

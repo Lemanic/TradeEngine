@@ -168,8 +168,43 @@ FVG status transitions (`CREATED → TOUCHED → FILLED → CONSUMED`) and the `
 The DTOs in `application/dto/` are tuned for specific Pine Script payloads, not generic alerts. The `Symbol`, `Timeframe`, `Direction`, `FvgKind` mappers (`fromCode` / `fromSignal` / `fromSignalType`) define the wire contract.
 
 A planned replacement — computing these signals in the app from Hyperliquid candles, so the paid
-TradingView plan can go — is researched but not implemented. Findings, the market list and the
-plan are in `docs/tradingview-to-hyperliquid.md`.
+TradingView plan can go — is in progress: candles are collected (stage 2), signals are not computed
+from them yet. Findings, the market list and the plan are in `docs/tradingview-to-hyperliquid.md`;
+see [Market data](#market-data-candles-from-hyperliquid) for the implementation.
+
+### Market data (candles from Hyperliquid)
+
+`market-data.hyperliquid.enabled` (on in prod, off in dev/test) collects closed candles of 40
+markets into `market_candle`. It **emits no domain events** yet — that is stage 3.
+
+```
+CandleCollectionRunner (one worker thread for everything)
+  → CandleCollectionService.catchUp per market, then HyperliquidCandleStream (WebSocket, 5m)
+  → CandleStreamTracker closes candles → CandleCollectionService.onClosed
+  → CandleAggregator: M5 → M15…D1, D1 → D2, D3, W1 → MarketCandlePersistenceAdapter
+```
+
+Things that are not obvious from the code:
+
+- **Only M5 is live; everything else is built from it.** Natives come from REST only on the first
+  run (history), after an outage longer than the 17 days of M5 Hyperliquid keeps, and to replace a
+  bucket built with a hole (`AggregatedCandle.complete() == false`). Built and native candles were
+  verified identical on real data (`CandleAggregatorTest`, a real BTC day).
+- **W1 starts on Monday, not on Hyperliquid's Thursday** (`CandleBuckets`), so W1, D2 and D3 are
+  never fetched natively.
+- **Candles are closed by the clock, 5 s after their end** — Hyperliquid sends nothing at the
+  boundary, the next candle appears with its first trade (38 s late on TRB in the recording). The
+  last update before the boundary equals the REST candle; verified on recorded frames
+  (`src/test/resources/hyperliquid/ws-candle-frames.txt`). After a disconnect the candles in
+  progress are dropped and the gap is filled by REST.
+- **`ScheduledExecutorService` must not become a bean** in `MarketDataConfig`: with
+  `@EnableScheduling` Spring would run every `@Scheduled` task (portfolio, fill alerts) on it.
+- `RequestWeightBudget` caps candles at 900 of the 1200/min per IP; the first run takes ~35–40 min.
+- `symbol` in the YAML must be the name TradingView sends today (`syminfo.ticker`) — mutes and
+  signal history match it exactly. The prod names are an assumption until confirmed.
+
+**Deploy order:** `sql/market_candle_schema.sql` **before** the jar — prod runs `validate` and the
+entity is scanned whether the flag is on or off.
 
 ### Alert mutes (runtime, per strategy and pair)
 
@@ -976,5 +1011,11 @@ The Telegram fill alerts follow the same shape in a `fill/` sub-package (`domain
 `domain/port/fill`, `application/service/fill`, `adapter/outbound/persistence/fill`) and share
 `adapter/outbound/hyperliquid` with the portfolio — see [Fill alerts](#fill-alerts-telegram). Their
 only Spring entry points are `config/FillAlertConfig` and `adapter/inbound/FillAlertScheduler`.
+
+Candles follow the same shape in a `candle/` sub-package (`domain/model/candle`, `domain/port/candle`,
+`application/service/candle`, `adapter/outbound/persistence/candle`) and share
+`adapter/outbound/hyperliquid` — see [Market data](#market-data-candles-from-hyperliquid). Their only
+Spring entry points are `config/MarketDataConfig` and `adapter/inbound/CandleCollectionRunner`; the
+schema is `sql/market_candle_schema.sql`.
 
 CSV historical data for backtests lives in `data/` (BTCUSDT, GOLD, USDPLN at H1/H4/D1/W1). Backtest output (Pine Script) goes to `output/`.
