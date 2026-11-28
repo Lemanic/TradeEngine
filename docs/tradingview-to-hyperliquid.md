@@ -23,14 +23,136 @@ Efekt uboczny migracji: znika limit alertów — nowy rynek albo interwał to je
 |---|---|---|---|
 | `/divergence` | dywergencja WaveTrend z VuManChu Cipher B | `DOUBLE_DIVERGENCE_STRATEGY` (M15…D1) | ✅ `backtest/indicators/WtDivergenceDetector` + `WaveTrendIndicator(9, 12, 3)` — port 1:1 |
 | `/momentum` | przecięcie wt1/wt2 | Grinder: bias D1/W1, swingi H1/H4 | ✅ `WaveTrendIndicator.next(...).cross()`, jak w `BacktestRunner.handleWaveTrendCross` |
-| `/fvg` | nowe FVG / IFVG | Grinder (POI H4/D1/W1) | ⚠️ `FvgDetector` — tylko zwykłe 3-świecowe FVG, **brak IFVG** |
-| `/price` | high/low/close świecy M5 | przejścia FVG (TOUCHED/FILLED, AlertMode) | ✅ to zamknięta świeca M5, nic do liczenia |
+| `/fvg` | nowe FVG | Grinder (POI H4/D1/W1) | ⚠️ `FvgDetector` — zwykłe 3-świecowe FVG; warunki skryptu TV nieznane |
+| `/price` | high/low/close świecy M5, wysyłane po zamknięciu | przejścia FVG (TOUCHED/FILLED, AlertMode) | ✅ to zamknięta świeca M5, nic do liczenia |
+
+**IFVG odpada** (decyzja 2026-11-28): skrypt TV nie odróżnia IFVG od FVG, wszystko idzie jako
+FVG i na razie tak zostaje. `FvgKind.IFVG` i prefiks `IFVG_` w `fromSignalType` zostają w kodzie,
+ale źródło świec ich nie produkuje.
 
 `BacktestRunner` robi już prawie wszystko: ze świec produkuje te same `DomainEvent`y co webhooki.
 Brakuje tylko źródła świec na żywo.
 
 Przy okazji: `WebhookProcessingService.registerSwingPoint` zapisuje dziś cenę jako
 `BigDecimal.ZERO` (placeholder) — przy własnych świecach dostanie prawdziwą cenę zamknięcia.
+
+## Skrypty TV i kontrakt webhooków
+
+### Który skrypt wysyła który webhook
+
+| Webhook | Skrypt na TV | Status |
+|---|---|---|
+| `/momentum` | **VuManChu Cipher B [BOT]** — przerobiony Cipher B z blokiem `alert()` na końcu | ✅ źródło znane (wklejone 2026-11-28) |
+| `/divergence` | ❓ **nie ten skrypt** — wklejony Cipher B [BOT] nie ma żadnego alertu dywergencji | brakuje |
+| `/fvg` | ❓ skrypt FVG | brakuje |
+| `/price` | ❓ prawdopodobnie ten sam co FVG | brakuje |
+
+Oryginału skryptów nie ma w repo ani w historii gita (sprawdzone: pliki, `git log --all -S` po
+`alertcondition`, `f_tf_pretty`, „Dynamic Zones”). `output/*.pine` to wyłącznie eksporty
+backtestów.
+
+Pełnych źródeł Pine nie trzymamy w repo — **repo jest publiczne**. Miejsce na nie to
+`config/pine/` (ignorowane przez `/config/` w `.gitignore`).
+
+### `/momentum` = Cipher B [BOT]
+
+Blok alertu z końca skryptu (autorska część; reszta to publiczny Cipher B):
+
+```pine
+isBullishSignal = wtCross and wtCrossUp
+isBearishSignal = wtCross and wtCrossDown
+if (isBullishSignal or isBearishSignal)
+    string direction = isBullishSignal ? "BULLISH" : "BEARISH"
+    string levelStr = str.tostring(wt2, "#.##")
+    string jsonMsg = '{"symbol": "' + syminfo.ticker + '", "timeframe": "' + f_tf_pretty() + '", "signal": "MOMENTUM_WAVE", "direction": "' + direction + '", "wtLevel": ' + levelStr + '}'
+    alert(jsonMsg, alert.freq_once_per_bar_close)
+```
+
+Zgodność z Javą:
+
+- WaveTrend: `wtChannelLen = 9`, `wtAverageLen = 12`, `wtMALen = 3`, źródło `hlc3` — dokładnie
+  `new WaveTrendIndicator(9, 12, 3)` z `BacktestRunner`.
+- `ta.cross(wt1, wt2)` + `wtCrossUp = wt2 - wt1 <= 0` odpowiada `crossUp`/`crossDown` w
+  `WaveTrendIndicator.next` (poprzednio `<=`, teraz `>`).
+- `request.security(syminfo.tickerid, timeframe.period, …)` w `f_wavetrend` liczy na tym samym
+  interwale, więc nic nie zmienia.
+- `EMA` w Javie startuje od pierwszej wartości; rozgrzewka (setki świec) zjada różnicę w
+  inicjalizacji względem `ta.ema`.
+- `wtLevel` (wt2 przy przecięciu) przychodzi, ale `MomentumAlertDto` go nie ma — Jackson w Spring
+  Boot ignoruje nieznane pola. Gdyby się przydał, przy własnym liczeniu jest za darmo.
+
+Ustawienia dywergencji w tym skrypcie (wejścia domyślne) zgadzają się z założeniami
+`WtDivergenceDetector`: regularne WT włączone, progi 45/-65, druga para 15/-40 włączona,
+RSI/Stoch/ukryte wyłączone. **Ale alert dywergencji idzie z innego skryptu** — patrz otwarte
+pytania.
+
+### Skrypt „Wavetrend in Dynamic Zones” — nie używamy
+
+Wklejony jako źródło `/momentum`, ale **jego alerty to `alertcondition` z tekstem**
+(`'WT Cross Up {{ticker}}'`), nie JSON `MOMENTUM_WAVE`. Różnice względem Cipher B, gdyby kiedyś
+wracał:
+
+- linia sygnałowa `ta.sma(tsi1, 4)` zamiast 3 — przecięcia przesunięte czasem o świecę;
+- dywergencje przez `ta.pivotlow/pivothigh` na **wt1** (`lbL = 5`, `lbR = 1`, zakres 2–100 świec),
+  a nie fraktale 5-świecowe na wt2;
+- etykiety alertów są zamienione: `'WT Crossed Up'` odpala na `ta.crossunder`.
+
+Decyzja: **wszystko liczymy jak Cipher B** — użytkownik potwierdził, że sygnały praktycznie się
+pokrywają, a Java już implementuje Cipher B.
+
+### Kontrakt payloadów
+
+Z DTO, mapperów i `TradingViewWebhookControllerTest`. Testy pisaliśmy sami — potwierdzają, co
+aplikacja przyjmuje, nie co dokładnie wysyła TV.
+
+| Webhook | Payload | Wartości |
+|---|---|---|
+| `/momentum` | `{"symbol","timeframe","signal":"MOMENTUM_WAVE","direction"}` (+ `wtLevel`) | `direction`: `BULLISH`/`BEARISH` → `BiasStatus.valueOf` |
+| `/divergence` | `{"symbol","timeframe","signalType","direction"}` | `direction`: `LONG`/`SHORT` (`Direction.valueOf(upper)`); `signalType` ignorowany |
+| `/fvg` | `{"symbol","timeframe","signalType","direction","fvgLow","fvgHigh","fvgStatus"}` | `signalType` musi zaczynać się od `FVG_` (lub `IFVG_`); `fvgStatus` ∈ `CREATED TOUCHED FILLED CONSUMED` |
+| `/price` | `{"symbol","timeframe","signalType","currentHigh","currentLow","close"}` | `signalType` nieużywany (w testach `PRICE_UPDATE`) |
+
+- **`symbol` = `syminfo.ticker`**, czyli ticker **bez prefiksu giełdy** (`BINANCE:TAOUSDT` →
+  `TAOUSDT`). To te nazwy trzeba odtworzyć w mapowaniu `market-data.hyperliquid.markets[].symbol`.
+- **`timeframe` = `f_tf_pretty()`**: `M5 M15 M30 H1 H2 H4 H8 H12 D1 W1` — wprost nazwy enuma
+  `Timeframe` (`fromCode` to `valueOf`). Pułapka bez znaczenia dla nas: miesięczny interwał
+  daje `"M1"`, czyli kolizję z minutą.
+- `handleFvg` emituje `FvgCreatedEvent` niezależnie od `fvgStatus` z payloadu — przy własnym
+  liczeniu nowe FVG zawsze startuje jako `CREATED`, a resztę cyklu robi `handlePriceUpdate`.
+
+## Interwały i progi strategii
+
+**Decyzja 2026-11-28.**
+
+Świece: **M15 M30 H1 H2 H4 H8 H12 D1 D2 D3 W1**, plus **M5** jako baza do składania i bieżąca
+cena (`/price`). D2 i D3 są nowe — dziś aplikacja ich nie zna.
+
+`DOUBLE_DIVERGENCE_STRATEGY`:
+
+| Interwały | Alert po | Dziś w kodzie |
+|---|---|---|
+| M15 M30 H1 H2 H4 | **podwójnej** dywergencji (druga w tym samym kierunku w ciągu 35 świec) | podwójna na M15…**H8** |
+| H8 H12 D1 D2 D3 W1 | **pojedynczej** dywergencji | pojedyncza tylko na H12, D1 |
+
+Co to zmienia w kodzie:
+
+- **`Timeframe`**: nowe `D2(Duration.ofDays(2))`, `D3(Duration.ofDays(3))` między `D1` a `W1`.
+  Żaden `switch` nie wylicza wartości enuma (sprawdzone), więc nic nie pęka po cichu.
+- **`DoubleDivergenceScenario.SINGLE_SIGNAL_TIMEFRAMES`**: z `{H12, D1}` na
+  `{H8, H12, D1, D2, D3, W1}`. Do poprawienia README („up to H8 … on H12 and D1 a single one”)
+  i testy scenariusza.
+- **`app.strategies`** (prod): `DOUBLE_DIVERGENCE_STRATEGY.timeframes` z
+  `[M15 … H12, D1]` na `[M15, M30, H1, H2, H4, H8, H12, D1, D2, D3, W1]` — bez tego
+  `ScenarioRegistry` pominie nowe interwały.
+- **Składanie D2/D3 z D1, wyrównane do epoki** (`floor(dzień od 1970-01-01 / n)`). Natywne `3d`
+  na HL jest wyrównane tak samo — sprawdzone: świece startują w sob 2026-11-21, wt 11-24,
+  pt 11-27, wszystkie `dzień epoki % 3 = 0`. **Jak TV kotwiczy 2D/3D — niesprawdzone**, więc kropka
+  na wykresie TV może wypaść na inny dzień niż w aplikacji.
+- **Momentum na D2/D3 — pułapka.** `WebhookProcessingService.BIAS_TIMEFRAMES = {D1, W1}`, więc
+  przecięcie WaveTrend na D2/D3 trafiłoby do `registerSwingPoint` jak na interwale wejściowym.
+  Momentum liczymy tylko tam, gdzie go używa Grinder (H1, H4 — swingi; D1, W1 — bias), a nie
+  na każdym składanym interwale.
+- Miejsce: D2 + D3 to ~33 wiersze na dobę dla 40 rynków, ~2 MB rocznie — bez znaczenia.
 
 ## Hyperliquid API
 
@@ -149,10 +271,14 @@ Jeśli kiedyś miałyby wrócić: Binance spot jako drugie źródło świec (nie
 
 ## Budżet limitu dla naszych potrzeb
 
-Założenia: 40 rynków; interwały M15 M30 H1 H2 H4 H8 H12 D1 W1 plus M5 jako bieżąca cena.
+Założenia: 40 rynków; interwały M15 M30 H1 H2 H4 H8 H12 D1 D2 D3 W1 plus M5 jako bieżąca cena.
+D2, D3 i W1 nie kosztują żadnego zapytania — składamy je z D1.
 
 **Wyższe interwały składamy z M5 w aplikacji.** Świece HL są wyrównane do UTC, a rynki chodzą
-24/7, więc H1 z dwunastu M5 ma te same OHLC co natywne H1. Pobieranie każdego interwału osobno
+24/7, więc H1 z dwunastu M5 ma te same OHLC co natywne H1. Sprawdzone 2026-11-28 na BTC,
+`xyz:XYZ100` i `kFLOKI`: 415 świec H1, 103 H4 i 16 D1 złożonych z M5 — **zero różnic** względem
+natywnych. Natywne wyższe interwały pobieramy tylko na rozgrzewkę (M5 sięga 17 dni wstecz, a D1
+potrzebuje miesięcy); W1 nigdy natywnie, bo zaczyna się w czwartek. Pobieranie każdego interwału osobno
 po REST to zły pomysł: o 00:00 UTC zamyka się wszystko naraz (40 × 9 × 21 ≈ 7500 wagi).
 
 | Wariant | Szczyt | W normalnej pracy |
@@ -168,10 +294,100 @@ REST zostaje w wariancie B tylko do:
   głównie od liczby zapytań (bazowe 20), nie od liczby świec, więc „brać mniej świec” niewiele
   daje.
 
-**Zapis zamkniętych świec w bazie** skraca restart do pobrania brakującego kawałka (< 1 min), a
-do tego historia rośnie ponad limit 5000 świec — przydatne do backtestów. M5 to ~11.5 tys.
-wierszy/dobę dla 40 rynków, więc M5 trzeba przycinać (np. 30 dni), wyższe interwały można
-trzymać.
+**Zapis zamkniętych świec w bazie** skraca restart do pobrania brakującego kawałka (< 1 min) —
+decyzja i szczegóły w [Zapis świec w bazie](#zapis-świec-w-bazie).
+
+## Zapis świec w bazie
+
+**Decyzja 2026-11-28: zapisujemy każdą zamkniętą świecę na każdym interwale, M5 włącznie.**
+
+Dziś aplikacja **nie zapisuje żadnych świec**. Świeca z `/price` służy tylko do przejść FVG w
+`handlePriceUpdate` i znika; w bazie lądują wyłącznie wyniki (`divergence_signal`, `swing_point`,
+`market_bias`, `fvg_zone`). Tabela świec jest nowa.
+
+### Dlaczego wszystkie interwały, a nie tylko M5
+
+- **HL oddaje tylko 17 dni M5.** Starszej historii D1/H4 nie da się złożyć z M5, bo tych M5
+  nigdy nie mieliśmy — historię wyższych interwałów pobraną natywnie przy pierwszej rozgrzewce
+  trzeba zapisać taką, jaka przyszła.
+- Odbudowa D1 z M5 przy każdym starcie wymagałaby trzymania miesięcy M5 tylko po to, żeby je
+  przeliczać.
+
+Każda świeca zapisuje się więc **raz, w chwili zamknięcia** — obojętnie, czy pobrana natywnie
+(rozgrzewka), czy złożona z M5 (praca ciągła).
+
+### Tabela
+
+```sql
+CREATE TABLE market_candle
+(
+    symbol    VARCHAR(32)              NOT NULL,  -- nazwa w aplikacji (np. TAOUSDT), nie coin z HL
+    timeframe VARCHAR(8)               NOT NULL,  -- M5 … W1
+    open_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    open      NUMERIC(38, 18)          NOT NULL,
+    high      NUMERIC(38, 18)          NOT NULL,
+    low       NUMERIC(38, 18)          NOT NULL,
+    close     NUMERIC(38, 18)          NOT NULL,
+    volume    NUMERIC(38, 18)          NOT NULL,
+    PRIMARY KEY (symbol, timeframe, open_time)
+);
+```
+
+Szkic — typy i skale do potwierdzenia eksportem DDL Hibernate'a, jak przy
+`sql/portfolio_schema.sql`.
+
+- **Klucz `(symbol, timeframe, open_time)`** czyni zapis idempotentnym: restart i uzupełnianie
+  dziur mogą nadpisywać tę samą świecę bez duplikatów.
+- **Tylko świece zamknięte.** Trwająca żyje w pamięci.
+- **Stanu wskaźników nie zapisujemy** — przy starcie przeliczamy go na świecach z bazy
+  (milisekundy, dane są lokalne).
+- Prod ma `ddl-auto: validate`: skrypt w `sql/` trzeba uruchomić **przed** wdrożeniem jarki.
+
+### Retencja (40 rynków)
+
+| Interwał | Wierszy na dobę | Trzymamy |
+|---|---|---|
+| M5 | 11 520 | **30 dni** (~345 tys. wierszy) |
+| M15 | 3 840 | 1 rok |
+| M30 | 1 920 | 1 rok |
+| H1, H2, H4, H8, H12, D1, W1 | ~1 900 razem | bez limitu |
+
+Rozmiar **zmierzony** 2026-11-28 na Postgresie 15: 200 tys. prawdziwych świec HL (10 rynków,
+od ETH po kFLOKI, wstawiane na przemian jak na żywo) zajęło 31 MB, czyli **~162 B na świecę**
+(94 B tabela + 68 B indeks klucza). Po roku przy powyższej retencji:
+
+| Część | Wierszy | MB |
+|---|---|---|
+| M5 (30 dni) | 345 600 | 56 |
+| M15 (1 rok) | 1 401 600 | 226 |
+| M30 (1 rok) | 700 800 | 113 |
+| H1–W1 (rok przyrostu) | 702 880 | 114 |
+| Rozgrzewka, jednorazowo (górna granica) | 864 000 | 140 |
+| **Razem** | **~4 mln** | **~650** |
+
+Dalej rośnie tylko H1–W1, ~115 MB/rok (M5/M15/M30 stoją w miejscu dzięki przycinaniu). Plus
+10–20% na martwe wiersze po usuwaniu, zanim autovacuum odzyska miejsce. Dla porównania: bez
+przycinania M5 ~1.1 GB po roku; M15/M30 trzymane 90 dni zamiast roku — ~250 MB + rozgrzewka. Przycinanie przy okazji zapisu albo raz
+na dobę — tak jak `hyperliquid_fill` jest przycinane przy każdym przebiegu.
+
+### Restart
+
+```
+start → wczytaj ostatnie świece z bazy → przelicz wskaźniki (bez emitowania zdarzeń)
+      → dociągnij z HL tylko M5 od ostatniej zapisanej świecy → złóż z nich wyższe interwały
+      → subskrybuj M5 i działaj dalej
+```
+
+Kilka zapytań zamiast ~10 000 wagi. Wyjątek: przerwa dłuższa niż 17 dni — brakujących M5 na HL
+już nie ma, więc wyższe interwały uzupełniamy natywnie, a dziura w M5 zostaje (nie przeszkadza:
+M5 służy tylko do bieżącej ceny).
+
+**Pierwsze uruchomienie** to jedyna pełna rozgrzewka (15–20 min przy ograniczniku na pół limitu).
+
+### Efekt uboczny: dane do backtestów
+
+Tabela może zastąpić CSV eksportowane z TV (`data/`, `HistoricalCandleLoader`). Historia rośnie z
+każdym dniem ponad limit 5000 świec HL.
 
 ### Bieżąca cena
 
@@ -208,7 +424,7 @@ market-data:
   hyperliquid:
     enabled: true
     shadow: true          # liczy i loguje, ale nie emituje zdarzeń — etap porównania z TV
-    timeframes: [M5, M15, M30, H1, H2, H4, H8, H12, D1, W1]
+    timeframes: [M5, M15, M30, H1, H2, H4, H8, H12, D1, D2, D3, W1]
     markets:
       - { coin: TAO,        symbol: TAOUSDT }   # symbol = nazwa, pod którą dziś przychodzi z TV
       - { coin: xyz:XYZ100, symbol: XYZ100 }
@@ -221,17 +437,85 @@ i strefy FVG są zapisane pod nazwami z TV. Bez mapowania `TAO` byłby nowym ryn
 
 ## Plan
 
-1. **Świece + dywergencje w trybie cienia** — WebSocket M5, agregacja, rozgrzewka, zapis świec;
-   dywergencje liczone i logowane obok webhooków, porównanie z `divergence_signal`. Ma sens
-   głównie dla krypto — dla `xyz:` webhooki z TV przychodzą z innego rynku.
-2. **Momentum, cena, FVG/IFVG** — wymaga źródła Pine wskaźnika FVG.
-3. **Przełączenie** — `shadow: false`, wyłączenie alertów w TV, dopiero potem anulowanie
-   subskrypcji.
+Każdy etap to osobny PR; do etapu 4 włącznie TV dalej wysyła alerty i nic się dla użytkownika
+nie zmienia.
+
+**Testy w każdym etapie** — to duża migracja, więc poprzeczka jest wyższa niż zwykle:
+
+- konwencje z CLAUDE.md: fake'i zamiast mocków repozytoriów, bez `Mockito.verify`;
+- każda granica (interwał, okno świec, wyrównanie D2/D3/W1, retencja) ma test po **obu**
+  stronach, a kluczowe reguły przechodzą test mutacyjny: cofnij zmianę → test musi paść;
+- klienci HTTP przez `MockRestServiceServer` (jak `HyperliquidFillSourceTest`), nowe tabele
+  przez `@DataJpaTest` (jak `TradeFillPersistenceAdapterTest`), WebSocket przez nagrane ramki;
+- konfiguracja z prawdziwych plików profili (`StrategyPropertiesTest`), bo prod nie startuje
+  w testach;
+- przed przełączeniem: tryb cienia na prodzie i porównanie z tym, co przychodzi z TV.
+
+**Etap 0 — dane wejściowe** (blokuje tylko porównania, nie kod)
+- skąd idzie `/divergence` i czy alert obejmuje drugi zakres Ciphera (15/-40);
+- skrypt FVG (i `/price`, jeśli osobny);
+- lista symboli z produ (zapytanie w [Otwarte pytania](#otwarte-pytania)) — do mapowania nazw.
+
+**Etap 1 — interwały i strategia** — ✅ **zrobione 2026-11-28** (bez commita)
+- `Timeframe`: `D2`, `D3`;
+- `DoubleDivergenceScenario`: pojedyncza dywergencja od H8 w górę (H8 H12 D1 D2 D3 W1),
+  podwójna M15–H4;
+- `app.strategies` (prod i dev): `[M15, M30, H1, H2, H4, H8, H12, D1, D2, D3, W1]`; README.
+- Testy: `DoubleDivergenceScenarioTest` (każdy interwał od H8 odpala sam, M15–H4 wymaga pary,
+  pełny podział enuma przypięty, okno 35 świec na H4 = 140 h), `TimeframeTest` (kody D2/D3,
+  rosnąca kolejność deklaracji), nowy `StrategyPropertiesTest` — wiąże `app` z prawdziwych
+  `application-prod.yml` i `application-dev.yml`, bo profil prod nie startuje w żadnym teście.
+  Przywrócenie starego podziału `{H12, D1}` wywala 2 testy — sprawdzone.
+- Działa od razu z webhookami TV na H8 (teraz pojedyncza). D2/D3/W1 ożyją dopiero ze świecami
+  z etapu 2 — **nie zakładaj alertów TV na wykresie 2D/3D**: `f_tf_pretty()` zwraca `"D1"` dla
+  każdego dziennego interwału, więc taki alert trafiłby do D1.
+- **Przed wdrożeniem na prod** sprawdź, czy kolumny `timeframe` nie mają CHECK z listą wartości
+  (Hibernate 6 generuje takie dla `@Enumerated(STRING)`, jeśli tabele powstały z jego DDL-a).
+  Prod ma `validate`, który CHECK-ów nie sprawdza, więc zapis `D2` wyłożyłby się dopiero przy
+  pierwszej dywergencji:
+  ```sql
+  SELECT conrelid::regclass AS tabela, conname, pg_get_constraintdef(oid)
+  FROM pg_constraint
+  WHERE contype = 'c' AND pg_get_constraintdef(oid) LIKE '%''W1''%';
+  ```
+  Pusto — nic do zrobienia. Wiersze — każdy CHECK trzeba odtworzyć z `D2` i `D3`.
+
+**Etap 2 — świece**
+- klient REST `candleSnapshot` z ogranicznikiem wagi (wspólny z alertami o filach);
+- WebSocket M5: wykrywanie zamknięcia po zmianie `t`, ponowne łączenie, uzupełnianie dziur;
+- składanie: M5 → M15 … D1; D1 → D2, D3 (od epoki), W1 (od poniedziałku);
+- tabela `market_candle` + skrypt w `sql/` (prod `validate`), retencja, rozgrzewka i restart z
+  bazy;
+- mapowanie `coin` → `symbol`, mnożnik dla `k*`;
+- testy: składanie (w tym granice D2/D3/W1), wykrywanie zamknięcia, `MockRestServiceServer`.
+- Nic jeszcze nie emituje zdarzeń — tylko zbiera i zapisuje świece.
+
+**Etap 3 — dywergencje w trybie cienia**
+- wskaźniki z `backtest/indicators` do warstwy domenowej (backtest dalej działa);
+- `LiveCandleProcessor` liczy dywergencje na wszystkich 11 interwałach i **tylko loguje**;
+- porównanie z `divergence_signal` (skrypt albo endpoint) — 1–2 tygodnie na prodzie, głównie
+  krypto.
+
+**Etap 4 — momentum, cena, FVG w trybie cienia**
+- momentum tylko na H1, H4, D1, W1 (pułapka `BIAS_TIMEFRAMES`, patrz wyżej);
+- zamknięta M5 zamiast `/price`;
+- FVG zgodnie z warunkami skryptu TV (IFVG odpada).
+
+**Etap 5 — przełączenie**
+- `shadow: false` osobno dla każdego typu sygnału;
+- wyłączenie alertów w TV, tydzień obserwacji, anulowanie subskrypcji;
+- backtesty czytają `market_candle` zamiast CSV z TV.
+
+**Później**: czyszczenie starych danych — punkt *Data Retention* w README.
 
 ## Otwarte pytania
 
-- **Źródło Pine wskaźnika FVG/IFVG** — nie ma go w repo. Bez niego nie wiadomo, czy
-  `FvgDetector` ma te same warunki (np. minimalna wielkość strefy), a IFVG trzeba napisać od zera.
+- **Skąd idzie `/divergence`?** Wklejony Cipher B [BOT] nie ma alertu dywergencji. Potrzebny
+  skrypt albo treść alertu z okna alertów TV. Kluczowe: czy alert odpala także na **drugim
+  zakresie** (`wtBullDiv_add`, progi 15/-40) — `WtDivergenceDetector` zakłada, że tak. Jeśli nie,
+  Java da dodatkowe sygnały.
+- **Źródło Pine skryptu FVG** (i `/price`, jeśli to ten sam) — bez niego nie wiadomo, czy
+  `FvgDetector` ma te same warunki (np. minimalna wielkość strefy, knoty vs korpusy).
 - **Pod jakimi nazwami symbole przychodzą dziś z TV** — potrzebne do mapowania `symbol`. Na
   prodzie:
   ```sql
@@ -240,7 +524,8 @@ i strefy FVG są zapisane pod nazwami z TV. Bez mapowania `TAO` byłby nowym ryn
   ```
 - **Backtesty czytają CSV eksportowane z TV** (`data/`, `HistoricalCandleLoader`). Eksport
   danych z wykresu jest na TV raczej funkcją płatną (niezweryfikowane) — po rezygnacji źródłem
-  może być zapis świec w bazie.
+  będzie `market_candle` (patrz [Zapis świec w bazie](#zapis-świec-w-bazie)); do napisania
+  loader czytający z bazy.
 - Czy sprawdzać FVG przy każdej transakcji zamiast na zamknięciu M5 — po etapie 3.
 
 ## Odtworzenie

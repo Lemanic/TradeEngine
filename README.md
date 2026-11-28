@@ -74,8 +74,8 @@ profile:
 
 ### 1. The "Multi-Divergence" Strategy
 A pure momentum strategy that seeks trend exhaustion on higher timeframes.
-*   **Logic:** Scans for **multiple divergences** in the same direction within a rolling 35-candle window, on **M15, M30, H1, H2, H4, H8, H12, D1**.
-*   **Trigger:** A divergence stack (double or more) fires an alert. On **H12 and D1 a single divergence is already sufficient** — at that scale the HTF context carries the signal on its own.
+*   **Logic:** Scans for **multiple divergences** in the same direction within a rolling 35-candle window, on **M15, M30, H1, H2, H4, H8, H12, D1, D2, D3, W1**.
+*   **Trigger:** On **M15–H4** a divergence stack (double or more) fires an alert. From **H8 up (H8, H12, D1, D2, D3, W1) a single divergence is already sufficient** — at that scale the HTF context carries the signal on its own.
 *   **Alert Metadata:** Signal strength is classified by divergence count (`x1`, `x2`, `x3` …) to prioritize stronger reversal signals.
 
 ### 2. The "Grinder" Strategy — three timeframes at once
@@ -105,7 +105,7 @@ divergence. Implemented and covered by tests, but switched off in both profiles.
 
 The system relies on **proprietary algorithms** developed in **Pine Script** (hosted on TradingView). Unlike generic parsers, the backend is tuned to process specific, pre-validated payloads containing rich metadata (e.g., divergence strength, FVG coordinates) rather than simple trigger alerts. The DTOs in `application/dto/` and the `fromCode` / `fromSignal` / `fromSignalType` mappers define that wire contract.
 
-The engine is **symbol-agnostic** — a symbol is whatever code the alert carries, so adding a market means adding a TradingView alert, not a code change. Timeframes are a closed set: **M1, M3, M5, M15, M30, H1, H2, H4, H8, H12, D1, W1** (M30 added most recently).
+The engine is **symbol-agnostic** — a symbol is whatever code the alert carries, so adding a market means adding a TradingView alert, not a code change. Timeframes are a closed set: **M1, M3, M5, M15, M30, H1, H2, H4, H8, H12, D1, D2, D3, W1** (D2 and D3 added most recently). TradingView cannot send D2 or D3: the Pine helper `f_tf_pretty()` reports every daily chart as `D1`, so an alert set on a 2D chart would arrive labelled D1 — they exist for candles built inside the app (see [docs/tradingview-to-hyperliquid.md](docs/tradingview-to-hyperliquid.md)).
 
 ### 🔁 Backtesting
 
@@ -124,8 +124,8 @@ chart.
 The loader takes TradingView CSV exports as they come (UNIX time, extra columns) and drops the
 last bar if it has not closed yet.
 
-The trigger depends on the timeframe: up to H8 a signal needs a **second** divergence in the same
-direction within 35 candles, on H12 and D1 a **single** one is enough.
+The trigger depends on the timeframe: up to H4 a signal needs a **second** divergence in the same
+direction within 35 candles, from H8 up a **single** one is enough.
 
 #### Example output: BTC H4 and TAO H1 / H12
 
@@ -377,3 +377,10 @@ The project is continuously evolving from a signal provider into a full-stack tr
 ### 🔹 DevOps & Infrastructure
 - [ ] **Dockerization:** Full containerization of the Spring Boot app and PostgreSQL database.
 - [ ] **CI/CD Pipeline:** GitHub Actions workflows for automated testing and building.
+- [ ] **Data Retention:** A scheduled job that deletes data no longer needed. Today only `hyperliquid_fill` is pruned (30 days, newest row always kept); everything else grows forever. Per table:
+  - `divergence_signal`, `swing_point` — safe to prune past the longest window that reads them. The scenarios look back at most ~12 days (35 candles on H8 in the double divergence — ~6 days once H8 becomes a single-signal timeframe; 40 H4 candles in `FVG_LTF_CONFIRMATION`), so the binding limit is the 30 days the alert-mute pair list scans. `GET /api/signals/divergences` returns `findAll()`, so until then that response grows without bound too.
+  - `fvg_zone` — only `CONSUMED` rows are dead. Untouched `CREATED` zones are not: an H4/D1/W1 gap can be revisited months later.
+  - `market_candle` (planned) — retention is part of the design, see [docs/tradingview-to-hyperliquid.md](docs/tradingview-to-hyperliquid.md#zapis-świec-w-bazie).
+  - `portfolio_snapshot`, `portfolio_position` — **keep**: they are the `ALL` history range and the ATH.
+  - `market_bias`, `alert_mute`, `manual_holding` — one row per key, nothing to prune.
+  - Run it outside the webhook path, and `VACUUM`/autovacuum has to keep up after large deletes.
