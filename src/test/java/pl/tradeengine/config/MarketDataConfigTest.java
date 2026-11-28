@@ -11,7 +11,10 @@ import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidCandleSource;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidCandleStream;
 import pl.tradeengine.application.service.candle.CandleCollectionService;
 import pl.tradeengine.domain.model.candle.Market;
+import pl.tradeengine.application.service.SignalSources;
+import pl.tradeengine.application.service.candle.CompositeClosedCandleListener;
 import pl.tradeengine.application.service.candle.ShadowDivergenceService;
+import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.port.DivergenceRepository;
 import pl.tradeengine.domain.port.candle.CandleRepository;
 import pl.tradeengine.domain.port.candle.ClosedCandleListener;
@@ -94,6 +97,42 @@ class MarketDataConfigTest {
         @Test
         void collectsCandlesWithoutComputingAnything() {
             assertThat(context.getBean(ClosedCandleListener.class)).isSameAs(ClosedCandleListener.NONE);
+        }
+    }
+
+    @Nested
+    @SpringBootTest(properties = {"market-data.hyperliquid.enabled=true",
+            "market-data.signals.momentum-price-fvg=HL"})
+    @ActiveProfiles("test")
+    class WhenMomentumPriceAndFvgComeFromHyperliquid {
+
+        @Autowired
+        private ApplicationContext context;
+
+        @Test
+        void bothDivergencesAndTheOtherSignalsAreComputedFromTheCandles() {
+            ClosedCandleListener listener = context.getBean(ClosedCandleListener.class);
+
+            assertThat(listener).isInstanceOf(CompositeClosedCandleListener.class);
+            assertThat(context.getBean(SignalSources.class).momentumPriceFvg()).isEqualTo(SignalSource.HL);
+            assertThat(context.getBean(SignalSources.class).divergences()).isEqualTo(SignalSource.TV);
+        }
+    }
+
+    @Nested
+    @SpringBootTest(properties = {"market-data.hyperliquid.enabled=true", "market-data.signals.divergences=HL",
+            "market-data.hyperliquid.shadow.alerts=true"})
+    @ActiveProfiles("test")
+    class WhenDivergencesComeFromHyperliquid {
+
+        @Autowired
+        private ApplicationContext context;
+
+        @Test
+        void divergencesAreComputed_andTheContextStillHasOneStrategyOfThatName() {
+            assertThat(context.getBean(ClosedCandleListener.class)).isInstanceOf(ShadowDivergenceService.class);
+            assertThat(context.getBeansOfType(Scenario.class).values())
+                    .filteredOn(s -> s.name().equals("DOUBLE_DIVERGENCE_STRATEGY")).hasSize(1);
         }
     }
 

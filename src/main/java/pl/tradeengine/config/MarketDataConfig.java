@@ -13,10 +13,16 @@ import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidClient;
 import pl.tradeengine.adapter.outbound.hyperliquid.RequestWeightBudget;
 import pl.tradeengine.application.service.candle.CandleCollectionService;
 import pl.tradeengine.application.service.AlertDispatchService;
+import pl.tradeengine.application.service.SignalSources;
+import pl.tradeengine.application.service.WebhookProcessingService;
+import pl.tradeengine.application.service.candle.CandleSignalService;
+import pl.tradeengine.application.service.candle.CompositeClosedCandleListener;
+import pl.tradeengine.application.service.candle.LiveDivergences;
 import pl.tradeengine.application.service.candle.CandleStreamTracker;
 import pl.tradeengine.application.service.candle.ShadowDivergenceAlerts;
 import pl.tradeengine.application.service.candle.ShadowDivergenceService;
 import pl.tradeengine.application.service.candle.ShadowDivergenceSignals;
+import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.candle.Market;
 import pl.tradeengine.domain.port.candle.CandleRepository;
@@ -27,6 +33,7 @@ import pl.tradeengine.domain.scenario.DoubleDivergenceScenario;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -91,29 +98,51 @@ public class MarketDataConfig {
     }
 
     /**
-     * Wskaźniki na zamkniętych świecach (etap 3). Druga instancja {@link DoubleDivergenceScenario}
-     * na dywergencjach z cienia <b>nie jest beanem</b>: {@code ScenarioRegistry} zbiera wszystkie
-     * beany typu {@code Scenario} po {@code name()}, a dwa o tej samej nazwie wywróciłyby start.
+     * Odbiorcy zamkniętych świec. Dywergencje (etap 3) liczą się zawsze, gdy włączone; z nich albo
+     * alerty cienia {@code HL ·} obok TV ({@code signals.divergences: TV}), albo prawdziwe sygnały
+     * ({@code HL}). Momentum, cena i FVG (etap 4) — tylko przy {@code signals.momentum-price-fvg: HL}.
+     *
+     * <p>Druga instancja {@link DoubleDivergenceScenario} na dywergencjach z cienia <b>nie jest
+     * beanem</b>: {@code ScenarioRegistry} zbiera wszystkie beany typu {@code Scenario} po
+     * {@code name()}, a dwa o tej samej nazwie wywróciłyby start.
      */
     @Bean
     public ClosedCandleListener closedCandleListener(ShadowDivergenceRepository shadowDivergenceRepository,
                                                      AlertDispatchService alertDispatchService,
-                                                     ScenarioRegistry scenarioRegistry) {
+                                                     ScenarioRegistry scenarioRegistry,
+                                                     WebhookProcessingService webhookProcessingService,
+                                                     SignalSources signalSources,
+                                                     MarketDataProperties allProperties) {
         MarketDataProperties.Shadow shadow = properties.getShadow();
-        if (!shadow.isDivergences()) {
-            log.info("Dywergencje ze swiec wylaczone (market-data.hyperliquid.shadow.divergences)");
+        List<ClosedCandleListener> listeners = new ArrayList<>();
+
+        boolean liveDivergences = signalSources.divergences() == SignalSource.HL;
+        if (shadow.isDivergences() || liveDivergences) {
+            ShadowDivergenceService.DivergenceHandler handler = null;
+            if (liveDivergences) {
+                handler = new LiveDivergences(webhookProcessingService, shadow.getMaxAlertDelay(), clock);
+                log.info("Dywergencje ze swiec jako prawdziwe sygnaly (HL); webhook /divergence ignorowany");
+            } else if (shadow.isAlerts()) {
+                DoubleDivergenceScenario strategy =
+                        new DoubleDivergenceScenario(new ShadowDivergenceSignals(shadowDivergenceRepository));
+                handler = new ShadowDivergenceAlerts(strategy, alertDispatchService,
+                        tf -> scenarioRegistry.getScenariosFor(tf).stream().anyMatch(s -> strategy.name().equals(s.name())),
+                        shadow.getAlertTimeframes(), shadow.getMaxAlertDelay(), clock);
+                log.info("Alerty HL (cien) wlaczone na {}", shadow.getAlertTimeframes());
+            }
+            listeners.add(new ShadowDivergenceService(shadowDivergenceRepository, handler, clock));
+        }
+        if (signalSources.momentumPriceFvg() == SignalSource.HL) {
+            boolean w1Fvg = allProperties.getSignals().isW1Fvg();
+            listeners.add(new CandleSignalService(webhookProcessingService, w1Fvg));
+            log.info("Momentum, cena i FVG ze swiec (HL), FVG W1 {}; webhooki /momentum /price /fvg ignorowane",
+                    w1Fvg ? "wlaczone" : "wylaczone");
+        }
+        if (listeners.isEmpty()) {
+            log.info("Zadnych sygnalow ze swiec — tylko zbieranie");
             return ClosedCandleListener.NONE;
         }
-        ShadowDivergenceAlerts alerts = null;
-        if (shadow.isAlerts()) {
-            DoubleDivergenceScenario strategy =
-                    new DoubleDivergenceScenario(new ShadowDivergenceSignals(shadowDivergenceRepository));
-            alerts = new ShadowDivergenceAlerts(strategy, alertDispatchService,
-                    tf -> scenarioRegistry.getScenariosFor(tf).stream().anyMatch(s -> strategy.name().equals(s.name())),
-                    shadow.getAlertTimeframes(), shadow.getMaxAlertDelay(), clock);
-            log.info("Alerty HL wlaczone na {}", shadow.getAlertTimeframes());
-        }
-        return new ShadowDivergenceService(shadowDivergenceRepository, alerts, clock);
+        return listeners.size() == 1 ? listeners.get(0) : new CompositeClosedCandleListener(listeners);
     }
 
     @Bean

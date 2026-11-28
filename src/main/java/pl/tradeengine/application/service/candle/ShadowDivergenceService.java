@@ -12,8 +12,6 @@ import pl.tradeengine.domain.model.candle.ShadowDivergence;
 import pl.tradeengine.domain.port.candle.ClosedCandleListener;
 import pl.tradeengine.domain.port.candle.ShadowDivergenceRepository;
 
-import java.math.BigDecimal;
-import java.math.MathContext;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.EnumSet;
@@ -42,15 +40,25 @@ public class ShadowDivergenceService implements ClosedCandleListener {
             Timeframe.H2, Timeframe.H4, Timeframe.H8, Timeframe.H12, Timeframe.D1, Timeframe.D2, Timeframe.D3,
             Timeframe.W1);
 
+    /**
+     * Co dalej z zapisaną dywergencją: w trybie cienia {@link ShadowDivergenceAlerts} (alert
+     * {@code HL ·} obok TV), po przełączeniu źródła na Hyperliquid — prawdziwa ścieżka
+     * strategii ({@code LiveDivergences}).
+     */
+    @FunctionalInterface
+    public interface DivergenceHandler {
+        void onDivergence(ShadowDivergence divergence);
+    }
+
     private final ShadowDivergenceRepository repository;
-    private final ShadowDivergenceAlerts alerts;
+    private final DivergenceHandler handler;
     private final Clock clock;
     private final Map<String, State> states = new HashMap<>();
 
-    /** {@code alerts} może być {@code null} — wtedy tylko zapis, bez wysyłki. */
-    public ShadowDivergenceService(ShadowDivergenceRepository repository, ShadowDivergenceAlerts alerts, Clock clock) {
+    /** {@code handler} może być {@code null} — wtedy tylko zapis. */
+    public ShadowDivergenceService(ShadowDivergenceRepository repository, DivergenceHandler handler, Clock clock) {
         this.repository = repository;
-        this.alerts = alerts;
+        this.handler = handler;
         this.clock = clock;
     }
 
@@ -67,7 +75,7 @@ public class ShadowDivergenceService implements ClosedCandleListener {
             }
             previousOpen = lastOpen;
             lastOpen = candle.openTime();
-            double wt1 = waveTrend.next(hlc3(candle)).wt1();
+            double wt1 = waveTrend.next(candle.hlc3()).wt1();
             return detector.next(wt1, candle.high().doubleValue(), candle.low().doubleValue());
         }
     }
@@ -110,19 +118,10 @@ public class ShadowDivergenceService implements ClosedCandleListener {
                 d.pricePrevious(), clock.instant()));
         log.info("Dywergencja HL {} {} {} (wt1 {} vs {})", saved.symbol().code(), saved.timeframe(),
                 saved.direction(), Math.round(d.oscPivot()), Math.round(d.oscPrevious()));
-        if (alerts != null) {
-            alerts.onDivergence(saved);
+        if (handler != null) {
+            handler.onDivergence(saved);
         }
     }
 
-    /**
-     * {@code (high + low + close) / 3} z 16 cyframi znaczącymi — <b>nie</b>
-     * {@code PriceCandleUtils.hlc3}, który obcina do 8 miejsc po przecinku: PEPE za sztukę kosztuje
-     * ~0.000004, więc zostałyby 3 cyfry, a WaveTrend liczy różnice ceny od średniej.
-     */
-    static BigDecimal hlc3(Candle candle) {
-        return candle.high().add(candle.low()).add(candle.close()).divide(THREE, MathContext.DECIMAL64);
-    }
 
-    private static final BigDecimal THREE = BigDecimal.valueOf(3);
 }

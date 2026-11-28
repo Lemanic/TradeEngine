@@ -4,6 +4,7 @@ import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.Timeframe;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -44,4 +45,15 @@ public record Candle(
     public Instant closeTime() {
         return openTime.plus(timeframe.getDuration());
     }
+
+    /**
+     * {@code (high + low + close) / 3} z 16 cyframi znaczącymi — wejście WaveTrend. <b>Nie</b>
+     * {@code PriceCandleUtils.hlc3}: ten obcina do 8 miejsc po przecinku, a PEPE za sztukę kosztuje
+     * ~0.000004, więc zostałyby 3 cyfry, a WaveTrend liczy różnice ceny od średniej.
+     */
+    public BigDecimal hlc3() {
+        return high.add(low).add(close).divide(THREE, MathContext.DECIMAL64);
+    }
+
+    private static final BigDecimal THREE = BigDecimal.valueOf(3);
 }

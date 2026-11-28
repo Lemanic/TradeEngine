@@ -90,6 +90,15 @@ class MarketDataPropertiesTest {
     }
 
     @Test
+    void prodStillTakesEverySignalFromTradingView_untilTheSwitchIsFlipped() throws IOException {
+        MarketDataProperties.Signals signals = bind("application-prod.yml").getSignals();
+
+        assertThat(signals.getDivergences()).isEqualTo(pl.tradeengine.domain.model.SignalSource.TV);
+        assertThat(signals.getMomentumPriceFvg()).isEqualTo(pl.tradeengine.domain.model.SignalSource.TV);
+        assertThat(signals.isW1Fvg()).isFalse();
+    }
+
+    @Test
     void hyperliquidAlertsAreOffUnlessAProfileTurnsThemOn() throws IOException {
         assertThat(new MarketDataProperties.Shadow().isAlerts()).isFalse();
         assertThat(bind("application-dev.yml").getHyperliquid().getShadow().isAlerts()).isFalse();

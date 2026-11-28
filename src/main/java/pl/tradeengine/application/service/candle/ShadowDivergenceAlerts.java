@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import pl.tradeengine.application.service.AlertDispatchService;
 import pl.tradeengine.domain.event.DivergenceDetectedEvent;
 import pl.tradeengine.domain.model.AlertToSend;
+import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.model.Timeframe;
 import pl.tradeengine.domain.model.candle.ShadowDivergence;
 import pl.tradeengine.domain.scenario.Scenario;
@@ -32,11 +33,11 @@ import java.util.function.Predicate;
  * niż {@code maxDelay} temu — po dłuższej przerwie uzupełnione świece nie mogą zasypać Telegrama
  * starymi alertami.
  */
-public class ShadowDivergenceAlerts {
+public class ShadowDivergenceAlerts implements ShadowDivergenceService.DivergenceHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ShadowDivergenceAlerts.class);
 
-    public static final String PREFIX = "HL · ";
+    public static final String PREFIX = SignalSource.HL.prefix();
 
     private final Scenario strategy;
     private final AlertDispatchService dispatchService;
@@ -57,6 +58,7 @@ public class ShadowDivergenceAlerts {
     }
 
     /** Wywoływane po zapisaniu dywergencji — strategia widzi ją już w swoim oknie. */
+    @Override
     public void onDivergence(ShadowDivergence divergence) {
         Timeframe tf = divergence.timeframe();
         if (!alertTimeframes.contains(tf) || !strategyEnabledFor.test(tf)) {
@@ -72,12 +74,6 @@ public class ShadowDivergenceAlerts {
         if (alerts.isEmpty()) {
             return;
         }
-        dispatchService.dispatch(alerts.stream().map(ShadowDivergenceAlerts::labelled).toList());
-    }
-
-    private static AlertToSend labelled(AlertToSend alert) {
-        return new AlertToSend(alert.getSymbol(), alert.getDirection(), alert.getScenarioName(), alert.getTimeframe(),
-                alert.getEntryPrice(), alert.getStopLoss(), alert.getTakeProfit(), PREFIX + alert.getDescription(),
-                alert.getTimestamp());
+        dispatchService.dispatch(alerts.stream().map(SignalSource.HL::label).toList());
     }
 }

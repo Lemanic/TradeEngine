@@ -179,6 +179,43 @@ Wnioski:
 - W obecnej erze dywergencje TV są tylko na H1, H2, H4, H8, H12, D1 — na M15/M30 nie było żadnego
   alertu, mimo że `app.strategies` je wymienia.
 
+### Momentum i FVG — ustalenia przed etapem 4 (2026-11-28)
+
+**Momentum = przecięcie wt1/wt2 z Cipher B [BOT]** (wt2 = SMA 3), potwierdzone na eksporcie
+`swing_point` (90 dni, H1 i H4): perpy Bybit/Binance 7022 alertów TV → **98,0% odtworzonych /
+98,6% trafności**, `CRYPTO:` 7277 → **98,7% / 92,6%**; H1 98,2/94,9, H4 98,2/94,5. Na D1/W1 ten sam
+alert ustawia **bias** (`WebhookProcessingService.BIAS_TIMEFRAMES`) — historii biasu w bazie nie ma
+(`market_bias` trzyma tylko bieżący stan), więc tam do porównania zostaje bieżący stan.
+
+**FVG = „Fair Value Gap [LuxLemaneiro]”** (LuxAlgo z JSON-owym alertem), wejścia domyślne:
+
+- byczy: `low > high[2] and close[1] > high[2] and (low - high[2]) / high[2] > 0`, strefa
+  `[high[2], low]`; niedźwiedzi symetrycznie: `high < low[2] and close[1] < low[2]`, strefa
+  `[high, low[2]]`;
+- **`FvgDetector` w Javie nie ma warunku `close[1]`** (świeca środkowa ma zamknąć się za
+  krawędzią pierwszej) — do dodania w etapie 4; zmieni to też wyniki backtestu Grindera;
+- alert na `barstate.isconfirmed`, `signalType: "FVG_CREATED"`, `fvgStatus: "CREATED"`;
+  „mitigation” ze skryptu (zamknięcie za strefą) służy tylko do rysowania — cykl życia strefy robi
+  aplikacja z `/price`;
+- **`formatTf3` zna tylko `60`→H1, `240`→H4, `D`→D1.** Na każdym innym wykresie interwał
+  przychodzi surowy (`W`, `120`, `15`), `Timeframe.fromCode` go odrzuca i webhook kończy się 400.
+  Wniosek: **FVG z TV docierały wyłącznie z H1, H4 i D1** — `GRINDER_POSITION_W1_H4` (POI na D1
+  i W1) nigdy nie dostał strefy W1.
+
+Bias brany z momentum Ciphera B — potwierdzone w kodzie i przez zgodność szczytów/dołków powyżej
+(ta sama reguła na każdym interwale).
+
+**Wyniki na eksportach `fvg_zone` i `market_bias`** (`scripts/tv_fvg_bias_compare.py`):
+
+- **Bias:** dla 47 z 49 par rynek+interwał (D1, W1) kierunek w `market_bias` = ostatnie przecięcie
+  WaveTrend ze świec HL, **na tej samej świecy**; w 2 pozostałych kierunek też się zgadza, różni się
+  dzień ostatniego przecięcia.
+- **FVG:** 3351 stref TV z obecnej ery; odtworzone **82%** przy tolerancji granic 0,2% i **91%** przy
+  0,5% (trafność 67% / 75%). Warunek `close[1]` zmienia 21 stref na 4100 — różnicę robią dane
+  (`CRYPTO:` to wygładzony indeks, ma mniej i inne luki niż perp). Stref z wykresów `HYPERLIQUID:`
+  w bazie nie ma, więc porównania na identycznych danych dla FVG nie da się zrobić.
+- Strefy są wyłącznie na H1, H4 i D1 — zgodnie z `formatTf3` w skrypcie.
+
 ## Nazwy rynków: TradingView → Hyperliquid
 
 **Decyzja 2026-11-28: zawsze perpy Hyperliquid**, także tam, gdzie jest spot. Alerty służą do
@@ -715,15 +752,57 @@ nie zmienia.
      ~100% na `XYZ100USDC.P`/`ANTUSDC.P`/`SPCXUSDC.P`. `GOLD` i `005930` pomijać.
 - Czego nie robi: nie zasila strategii TV, nie liczy momentum/ceny/FVG (etap 4), nic nie wyłącza.
 
-**Etap 4 — momentum, cena, FVG w trybie cienia**
-- momentum tylko na H1, H4, D1, W1 (pułapka `BIAS_TIMEFRAMES`, patrz wyżej);
-- zamknięta M5 zamiast `/price`;
-- FVG zgodnie z warunkami skryptu TV (IFVG odpada).
+**Etap 4 — momentum, cena i FVG ze świec + przełączniki źródła** — ✅ **zrobione 2026-11-28** (bez commita)
 
-**Etap 5 — przełączenie**
-- `shadow: false` osobno dla każdego typu sygnału;
-- wyłączenie alertów w TV, tydzień obserwacji, anulowanie subskrypcji;
-- backtesty czytają `market_candle` zamiast CSV z TV.
+Uproszczenie względem pierwotnego planu (decyzja 2026-11-28): **bez równoległego łańcucha cienia dla
+Grindera**. Sygnały ze świec wchodzą **tymi samymi drzwiami co webhooki**, a o źródle decyduje
+przełącznik — sprawdzenie zgodności zrobione wstecz na eksportach (momentum 98%, bias 47/49,
+FVG 82–91%, dywergencje 100% na tych samych danych).
+
+- `WebhookProcessingService`: obok `handle*` (webhooki, bez zmian dla wywołujących) metody
+  `record*(…, SignalSource)`; **każdy alert strategii dostaje przedrostek źródła zdarzenia, które go
+  wywołało** — `TV · ` albo `HL · ` (`SignalSource.label`).
+- `CandleSignalService` (`ClosedCandleListener`): cena z każdej zamkniętej M5 (czasy w cyklu życia
+  stref = zamknięcie świecy), FVG wg skryptu LuxAlgo na H1/H4/D1 (W1 tylko z flagą), momentum na
+  H1/H4 (szczyt/dołek **z prawdziwą ceną zamknięcia**, z TV było 0 — trafia do `entryPrice` alertu
+  Grindera, nie do treści wiadomości) i D1/W1 (bias).
+- `FvgDetector` przeniesiony do `domain/indicator`, **z warunkiem `close[1]`** ze skryptu (zmienia
+  też backtest Grindera, ~0,5% stref).
+- `LiveDivergences`: przy `divergences: HL` dywergencje ze świec idą do `divergence_signal` przez
+  `recordDivergence` (alerty cienia wtedy wyłączone, żeby nic nie przyszło dwa razy); świeca starsza
+  niż 15 min zostaje tylko w `shadow_divergence`.
+- `TradingViewWebhookController`: typ przełączony na HL — webhook przyjęty (202) i ignorowany.
+- `SignalSourceConfig`: `HL` bez `market-data.hyperliquid.enabled` wywraca start.
+- `CompositeClosedCandleListener`: dywergencje i momentum/cena/FVG dostają świece niezależnie.
+- Testy (669 w raportach): `CandleSignalServiceTest` (prawdziwy `WebhookProcessingService` na
+  fake'ach), `FvgDetectorTest`, `LiveDivergencesTest`, `CompositeClosedCandleListenerTest`,
+  `SignalSourceConfigTest`, przełączniki w `TradingViewWebhookControllerTest`, `record*` w testach
+  `WebhookProcessingService*`, konfiguracje w `MarketDataConfigTest`. Testy mutacyjne — 11 reguł,
+  każda złapana: `close[1]`, W1 bez flagi, cena 0, czas z zegara, źródło TV na sygnałach ze świec,
+  każdy alert jako TV, webhook nieignorowany, pomieszane przełączniki, HL bez świec, spóźniona
+  dywergencja, błąd jednego słuchacza zatrzymujący drugiego.
+- Skrypty porównania: `scripts/tv_momentum_compare.py`, `scripts/tv_fvg_bias_compare.py`.
+- Wdrożenie: **bez nowych tabel** — wystarczy jarka; domyślnie oba przełączniki `TV`, więc po
+  wdrożeniu nic się nie zmienia poza przedrostkiem `TV · ` na alertach Grindera.
+
+**Etap 5 — przełączenie** (konfiguracja, bez kodu)
+
+```yaml
+# config/application-prod.yml albo application-prod.yml
+market-data:
+  signals:
+    divergences: HL          # krok 1
+    momentum-price-fvg: HL   # krok 2
+    w1-fvg: false            # osobna decyzja: true = GRINDER_POSITION_W1_H4 dostaje strefy W1
+```
+
+1. `divergences: HL` — dywergencje mają już za sobą cień na żywo (porównanie
+   `sql/shadow_divergence_compare.sql`). Od teraz wszystkie alerty dywergencji mają `HL ·`, a `TV ·`
+   przestają przychodzić (webhook ignorowany).
+2. `momentum-price-fvg: HL` — po kilku dniach. Alerty Grindera dostają `HL ·`.
+3. Tydzień obserwacji, potem usunięcie alertów na TV i anulowanie subskrypcji.
+4. Powrót w każdej chwili: z powrotem `TV` (alerty na TV muszą jeszcze istnieć).
+5. Przy okazji: backtesty czytają `market_candle` zamiast CSV z TV (do napisania loader).
 
 **Później**: czyszczenie starych danych — punkt *Data Retention* w README.
 

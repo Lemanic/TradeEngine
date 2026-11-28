@@ -165,4 +165,48 @@ class WebhookProcessingServiceHandleMomentumAlertTest {
         assertThat(h.swingRepo.saved()).isEmpty();
         assertThat(h.biasRepo.updates()).isEmpty();
     }
+
+    // --- ze swiec (zrodlo HL): prawdziwa cena i czas zamkniecia swiecy ---
+
+    @Test
+    void fromTheCandles_theSwingPointKeepsThePriceAndTheCandleCloseTime() {
+        WebhookChainHarness h = WebhookChainHarness.silent();
+        ZonedDateTime close = ZonedDateTime.parse("2026-11-28T15:00:00Z");
+
+        h.service.recordMomentum(TestFixtures.BTC, Timeframe.H1, "BULLISH", new java.math.BigDecimal("59412.5"),
+                close, pl.tradeengine.domain.model.SignalSource.HL);
+
+        assertThat(h.swingRepo.saved()).singleElement().satisfies(s -> {
+            assertThat(s.price()).isEqualByComparingTo("59412.5");
+            assertThat(s.detectedAt()).isEqualTo(close);
+            assertThat(s.type()).isEqualTo("SWING_LOW");
+        });
+        assertThat(h.scenario.firstOfType(SwingPointDetectedEvent.class).price()).isEqualByComparingTo("59412.5");
+    }
+
+    @Test
+    void fromTradingView_theSwingPointStillHasPriceZero_becauseTheAlertCarriesNone() {
+        WebhookChainHarness h = WebhookChainHarness.silent();
+
+        h.service.handleMomentumAlert(TestFixtures.momentumAlert(Timeframe.H1, "BEARISH"));
+
+        assertThat(h.swingRepo.saved()).singleElement()
+                .satisfies(s -> assertThat(s.price()).isEqualByComparingTo("0"));
+    }
+
+    @Test
+    void theAlertSaysWhereTheSignalCameFrom() {
+        AlertToSend alert = TestFixtures.alert(WebhookChainHarness.SCENARIO_NAME);
+        WebhookChainHarness tv = WebhookChainHarness.returningAlerts(alert);
+        WebhookChainHarness hl = WebhookChainHarness.returningAlerts(alert);
+
+        tv.service.handleMomentumAlert(TestFixtures.momentumAlert(Timeframe.H1, "BULLISH"));
+        hl.service.recordMomentum(TestFixtures.BTC, Timeframe.H1, "BULLISH", java.math.BigDecimal.TEN,
+                ZonedDateTime.parse("2026-11-28T15:00:00Z"), pl.tradeengine.domain.model.SignalSource.HL);
+
+        assertThat(tv.publisher.allAlerts()).singleElement()
+                .satisfies(a -> assertThat(a.getDescription()).startsWith("TV · "));
+        assertThat(hl.publisher.allAlerts()).singleElement()
+                .satisfies(a -> assertThat(a.getDescription()).startsWith("HL · "));
+    }
 }

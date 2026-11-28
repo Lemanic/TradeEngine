@@ -231,6 +231,26 @@ next to the `TV · …` ones from webhooks. Not obvious from the code:
 - Mutes apply to both sides: `scenarioName` stays `DOUBLE_DIVERGENCE_STRATEGY`, only the
   description gets the prefix.
 
+#### Signal sources (stage 4)
+
+`market-data.signals.divergences` and `market-data.signals.momentum-price-fvg` (`TV` | `HL`,
+`SignalSources`) decide where each signal type comes from. Candle-made signals enter through the
+**same doors as the webhooks** — `WebhookProcessingService.record*(…, SignalSource)`, which the
+`handle*` webhook methods delegate to — so FVG lifecycle, strategies and mutes run the same code.
+
+- **Every strategy alert is prefixed with the source of the event that caused it**: `TV · ` or
+  `HL · ` (`SignalSource.label`, applied in `WebhookProcessingService.process`). Tests that compare
+  dispatched alerts compare fields, not the instance.
+- A type switched to `HL`: the webhook still answers 202 but is ignored; `HL` without candle
+  collection fails startup (`SignalSourceConfig`).
+- Momentum, price and FVG switch **together** — zones from one source touched by prices from the
+  other would be decided on mixed data.
+- From candles a swing point carries the real close price and the candle's close time; from
+  TradingView it is still price 0 and the receipt time (the Cipher B JSON has neither).
+- FVG on W1 stays off unless `signals.w1-fvg` — the TV script labelled the weekly chart `"W"`,
+  which `Timeframe.fromCode` rejects, so W1 zones never arrived from TradingView.
+- `FvgDetector` lives in `domain/indicator` now and requires the LuxAlgo `close[1]` condition.
+
 ### Alert mutes (runtime, per strategy and pair)
 
 YAML still decides which strategies exist and on which timeframes; on top of it, rules in the

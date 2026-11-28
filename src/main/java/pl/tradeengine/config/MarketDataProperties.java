@@ -3,6 +3,7 @@ package pl.tradeengine.config;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.model.Timeframe;
 
 import java.math.BigDecimal;
@@ -29,6 +30,30 @@ import java.util.Set;
 public class MarketDataProperties {
 
     private Hyperliquid hyperliquid = new Hyperliquid();
+
+    private Signals signals = new Signals();
+
+    /**
+     * Skąd brać każdy typ sygnału ({@code SignalSources}). Domyślnie wszystko z TradingView;
+     * {@code HL} wymaga {@code hyperliquid.enabled: true} — bez świec sygnały znikałyby po cichu,
+     * więc taka konfiguracja wywraca start.
+     */
+    @Getter
+    @Setter
+    public static class Signals {
+
+        private SignalSource divergences = SignalSource.TV;
+
+        private SignalSource momentumPriceFvg = SignalSource.TV;
+
+        /**
+         * Strefy FVG na W1 przy {@code momentum-price-fvg: HL}. Z TradingView nigdy nie docierały
+         * (skrypt podpisuje tygodniówkę jako {@code "W"}, którego aplikacja nie zna), więc domyślnie
+         * wyłączone — przełączenie ma najpierw dać to samo co TV. Włączone: {@code
+         * GRINDER_POSITION_W1_H4} dostaje strefy W1, jak go zaprojektowano.
+         */
+        private boolean w1Fvg = false;
+    }
 
     @Getter
     @Setter

@@ -8,8 +8,11 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import pl.tradeengine.TestFixtures;
 import pl.tradeengine.application.service.WebhookChainHarness;
+import pl.tradeengine.application.service.SignalSources;
 import pl.tradeengine.application.service.WebhookProcessingService;
+import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.event.DivergenceDetectedEvent;
 import pl.tradeengine.domain.event.FvgCreatedEvent;
 import pl.tradeengine.domain.event.PriceCandleEvent;
@@ -43,6 +46,11 @@ class TradingViewWebhookControllerTest {
         @Bean
         WebhookProcessingService webhookProcessingService() {
             return HARNESS.service;
+        }
+
+        @Bean
+        SignalSources signalSources() {
+            return SignalSources.allFromTradingView();
         }
     }
 
@@ -172,5 +180,44 @@ class TradingViewWebhookControllerTest {
                 .andExpect(status().isBadRequest());
 
         assertThat(HARNESS.scenario.seen()).isEmpty();
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Przelacznik zrodla: typ ustawiony na HL — webhook przyjety, ale ignorowany
+    // ─────────────────────────────────────────────────────────────
+
+    @Test
+    void aTypeSwitchedToHyperliquidIsAcceptedButIgnored() {
+        WebhookChainHarness h = WebhookChainHarness.silent();
+        TradingViewWebhookController controller = new TradingViewWebhookController(h.service,
+                new SignalSources(SignalSource.HL, SignalSource.HL));
+
+        assertThat(controller.divergence(TestFixtures.divergenceAlert(Timeframe.H1, "LONG")).getStatusCode().value())
+                .isEqualTo(202);
+        assertThat(controller.momentum(TestFixtures.momentumAlert(Timeframe.H1, "BULLISH")).getStatusCode().value())
+                .isEqualTo(202);
+        assertThat(controller.fvg(TestFixtures.fvgAlert(Timeframe.H4, "LONG", "FVG_CREATED", "CREATED"))
+                .getStatusCode().value()).isEqualTo(202);
+        assertThat(controller.price(TestFixtures.priceUpdate(Timeframe.M5, new java.math.BigDecimal("60800"),
+                new java.math.BigDecimal("60200"), new java.math.BigDecimal("60500"))).getStatusCode().value())
+                .isEqualTo(202);
+
+        assertThat(h.scenario.seen()).isEmpty();
+        assertThat(h.divergenceRepo.findAll()).isEmpty();
+        assertThat(h.swingRepo.saved()).isEmpty();
+        assertThat(h.fvgRepo.findById(1L)).isEmpty();
+    }
+
+    @Test
+    void theTwoSwitchesAreIndependent() {
+        WebhookChainHarness h = WebhookChainHarness.silent();
+        TradingViewWebhookController controller = new TradingViewWebhookController(h.service,
+                new SignalSources(SignalSource.HL, SignalSource.TV));
+
+        controller.divergence(TestFixtures.divergenceAlert(Timeframe.H1, "LONG"));
+        controller.momentum(TestFixtures.momentumAlert(Timeframe.H1, "BULLISH"));
+
+        assertThat(h.divergenceRepo.findAll()).isEmpty();
+        assertThat(h.swingRepo.saved()).hasSize(1);
     }
 }

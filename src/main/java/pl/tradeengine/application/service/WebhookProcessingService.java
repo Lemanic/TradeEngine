@@ -22,6 +22,7 @@ import pl.tradeengine.domain.model.FvgKind;
 import pl.tradeengine.domain.model.FvgStatus;
 import pl.tradeengine.domain.model.FvgZone;
 import pl.tradeengine.domain.model.PriceCandle;
+import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.Timeframe;
 import pl.tradeengine.domain.port.BiasRepository;
@@ -61,39 +62,57 @@ public class WebhookProcessingService {
     }
 
     public void handleFvg(FvgAlertDto dto) {
-        FvgZone fvgZone = mapDtoToFvgZone(dto);
+        recordFvg(mapDtoToFvgZone(dto), SignalSource.TV);
+    }
 
+    /** Nowa strefa FVG — z webhooka albo policzona ze świec ({@code source}). */
+    public void recordFvg(FvgZone fvgZone, SignalSource source) {
         FvgZone savedFvg = fvgRepository.save(fvgZone);
 
         DomainEvent event = new FvgCreatedEvent(savedFvg);
 
-        log.info("Saved {} id={}, symbol={}, tf={}",savedFvg.getKind(), savedFvg.getId(), savedFvg.getSymbol().code(), savedFvg.getTimeframe());
-        process(event);
-
+        log.info("[{}] Saved {} id={}, symbol={}, tf={}", source, savedFvg.getKind(), savedFvg.getId(),
+                savedFvg.getSymbol().code(), savedFvg.getTimeframe());
+        process(event, source);
     }
 
     public void handleDivergence(DivergenceAlertDto dto) {
-        DivergenceSignal signal = mapDtoToDivergenceSignal(dto);
+        recordDivergence(mapDtoToDivergenceSignal(dto), SignalSource.TV);
+    }
 
+    /** Dywergencja — z webhooka albo policzona ze świec ({@code source}). */
+    public void recordDivergence(DivergenceSignal signal, SignalSource source) {
         DivergenceSignal savedSignal = divergenceRepository.save(signal);
 
         DomainEvent event = new DivergenceDetectedEvent(savedSignal);
 
-        log.info("Saved Divergence id={}, symbol={}, tf={}", savedSignal.getId(), savedSignal.getSymbol().code(), savedSignal.getTimeframe());
-        process(event);
-
+        log.info("[{}] Saved Divergence id={}, symbol={}, tf={}", source, savedSignal.getId(),
+                savedSignal.getSymbol().code(), savedSignal.getTimeframe());
+        process(event, source);
     }
 
+    /**
+     * Webhook {@code MOMENTUM_WAVE}. JSON z Cipher B nie niesie ceny ani czasu świecy, więc szczyt
+     * albo dołek zapisuje się z ceną 0 i czasem przyjścia — tak jak zawsze z TradingView.
+     */
     public void handleMomentumAlert(MomentumAlertDto dto) {
-        Symbol symbol = new Symbol(dto.symbol());
-        Timeframe timeframe = Timeframe.fromCode(dto.timeframe());
+        recordMomentum(new Symbol(dto.symbol()), Timeframe.fromCode(dto.timeframe()), dto.direction(),
+                BigDecimal.ZERO, ZonedDateTime.now(), SignalSource.TV);
+    }
 
-        String rawDirection = dto.direction().toUpperCase();
+    /**
+     * Przecięcie WaveTrend: na D1/W1 ustawia bias, na pozostałych interwałach zapisuje szczyt
+     * ({@code BEARISH}) albo dołek ({@code BULLISH}). Ze świec przychodzi z ceną zamknięcia świecy
+     * i jej czasem zamknięcia — Grinder bierze tę cenę jako {@code entryPrice} alertu.
+     */
+    public void recordMomentum(Symbol symbol, Timeframe timeframe, String direction, BigDecimal price,
+                               ZonedDateTime at, SignalSource source) {
+        String rawDirection = direction.toUpperCase();
 
         if (BIAS_TIMEFRAMES.contains(timeframe)) {
             updateBias(symbol, timeframe, rawDirection);
         } else {
-            registerSwingPoint(symbol, timeframe, rawDirection);
+            registerSwingPoint(symbol, timeframe, rawDirection, price, at, source);
         }
     }
 
@@ -113,31 +132,37 @@ public class WebhookProcessingService {
     }
 
 
-    private void registerSwingPoint(Symbol symbol, Timeframe timeframe, String rawDirection) {
+    private void registerSwingPoint(Symbol symbol, Timeframe timeframe, String rawDirection, BigDecimal price,
+                                    ZonedDateTime at, SignalSource source) {
         String swingType = "BULLISH".equals(rawDirection) ? "SWING_LOW" : "SWING_HIGH";
 
-        BigDecimal currentPrice = BigDecimal.ZERO;
-        ZonedDateTime now = ZonedDateTime.now();
+        log.info("[{}] 🌊 SWING POINT: {} on {} -> {} @ {}", source, symbol.code(), timeframe, swingType, price);
 
-        log.info("🌊 SWING POINT: {} on {} -> {} (Price placeholder: {})", symbol.code(), timeframe, swingType, currentPrice);
-
-        swingPointRepository.save(symbol, timeframe, swingType, currentPrice, now);
+        swingPointRepository.save(symbol, timeframe, swingType, price, at);
 
         SwingPointDetectedEvent event = new SwingPointDetectedEvent(
-                symbol, timeframe, swingType, currentPrice, now
+                symbol, timeframe, swingType, price, at
         );
-        process(event);
+        process(event, source);
     }
 
 
     public void handlePriceUpdate(PriceUpdateDto dto) {
-        PriceCandle tempCandle = mapDtoToPriceCandle(dto);
+        recordPriceUpdate(mapDtoToPriceCandle(dto), ZonedDateTime.now(), SignalSource.TV);
+    }
+
+    /**
+     * Zamknięta świeca ceny przesuwa strefy FVG po cyklu życia. {@code now} to chwila, od której
+     * liczą się czasy dotknięcia, wyjścia ze strefy, wypełnienia i wygaśnięcia: z webhooka czas
+     * przyjścia, ze świec — czas zamknięcia świecy (uzupełniona po przerwie świeca nie przesuwa
+     * stref „teraz”, tylko wtedy, kiedy się zamknęła).
+     */
+    public void recordPriceUpdate(PriceCandle tempCandle, ZonedDateTime now, SignalSource source) {
 
         List<FvgZone> intersectedFvgs = fvgRepository.findIntersectingOpenFvgs(
                 tempCandle.symbol(), tempCandle.low(), tempCandle.high()
         );
 
-        ZonedDateTime now = ZonedDateTime.now();
         int consumed = fvgRepository.consumeExpiredFilled(now);
 
         List<FvgZone> touchedHtf = fvgRepository.findTouchedForSymbolOnTimeframes(
@@ -206,7 +231,7 @@ public class WebhookProcessingService {
 
                 DomainEvent fvgFilledEvent = new FvgFilledEvent(filledFvg, now);
                 log.info("Emitting FvgFilledEvent for FVG id={}", filledFvg.getId());
-                process(fvgFilledEvent);
+                process(fvgFilledEvent, source);
 
             } else {
                 if (fvg.getStatus() == FvgStatus.CREATED) {
@@ -228,13 +253,13 @@ public class WebhookProcessingService {
 
                     DomainEvent fvgTouchedEvent = new FvgTouchedEvent(touchedFvg, now);
                     log.info("Emitting FvgTouchedEvent for FVG id={}", touchedFvg.getId());
-                    process(fvgTouchedEvent);
+                    process(fvgTouchedEvent, source);
                 }
             }
         }
 
         DomainEvent event = new PriceCandleEvent(tempCandle);
-        process(event);
+        process(event, source);
     }
 
     private PriceCandle mapDtoToPriceCandle(PriceUpdateDto dto) {
@@ -253,25 +278,16 @@ public class WebhookProcessingService {
         );
     }
 
-    /**
-     * Przedrostek alertów z webhooków TradingView. Od etapu 3 migracji obok nich idą alerty liczone ze
-     * świec Hyperliquid ({@code HL · }, {@code ShadowDivergenceAlerts}) — po pierwszym słowie widać,
-     * skąd przyszła wiadomość.
-     */
-    public static final String SOURCE_PREFIX = "TV · ";
+    /** Przedrostek alertów z webhooków TradingView — {@link SignalSource#TV}. */
+    public static final String SOURCE_PREFIX = SignalSource.TV.prefix();
 
-    private void process(DomainEvent event) {
+    /** Alert dziedziczy źródło zdarzenia, które go wywołało: {@code TV · } albo {@code HL · }. */
+    private void process(DomainEvent event, SignalSource source) {
         List<AlertToSend> alerts = scenarioEngine.onEvent(event);
         if (alerts == null || alerts.isEmpty()) {
             return;
         }
-        alertDispatchService.dispatch(alerts.stream().map(WebhookProcessingService::labelled).toList());
-    }
-
-    private static AlertToSend labelled(AlertToSend alert) {
-        return new AlertToSend(alert.getSymbol(), alert.getDirection(), alert.getScenarioName(), alert.getTimeframe(),
-                alert.getEntryPrice(), alert.getStopLoss(), alert.getTakeProfit(),
-                SOURCE_PREFIX + alert.getDescription(), alert.getTimestamp());
+        alertDispatchService.dispatch(alerts.stream().map(source::label).toList());
     }
 
     private FvgZone mapDtoToFvgZone(FvgAlertDto dto) {
