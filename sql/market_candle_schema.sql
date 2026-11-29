@@ -19,6 +19,6 @@ CREATE TABLE market_candle
     PRIMARY KEY (symbol, timeframe, open_time)
 );
 
--- Retention deletes by timeframe and open_time across every symbol; the primary key leads with
+-- Retention deletes by timeframe and open_time across every symbol, and the primary key leads with
 -- symbol, so it cannot serve that DELETE.
 CREATE INDEX idx_market_candle_retention ON market_candle (timeframe, open_time);

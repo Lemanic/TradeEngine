@@ -5,7 +5,7 @@
 -- Prod runs ddl-auto: validate and the entity is scanned whether or not market-data is enabled, so
 -- this table has to exist BEFORE the jar that contains ShadowDivergenceEntity starts.
 --
--- candle_close_time = close of the confirming candle, i.e. when TradingView fired its alert;
+-- candle_close_time = close of the confirming candle, i.e. when TradingView fired its alert,
 -- pivot_open_time = the pivot candle (the one before). osc_* are WaveTrend wt1 values.
 
 CREATE TABLE shadow_divergence

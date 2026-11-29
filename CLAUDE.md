@@ -206,6 +206,12 @@ Things that are not obvious from the code:
 **Deploy order:** `sql/market_candle_schema.sql` and `sql/shadow_divergence_schema.sql` **before**
 the jar — prod runs `validate` and the entities are scanned whether the flag is on or off.
 
+**Adding a value to `Timeframe` needs a prod migration too.** The original tables
+(`divergence_signal`, `fvg_zone`, `market_bias`, `swing_point`) carry Hibernate-generated
+`CHECK (timeframe IN (…))` constraints, and `validate` does not look at them — a new value only
+fails as an INSERT at runtime. D2/D3 were added with `sql/timeframe_checks_add_d2_d3.sql`
+(2026-11-29); do the same with the next value.
+
 #### Divergences from candles (stage 3, shadow mode)
 
 `ClosedCandleListener` → `ShadowDivergenceService` computes the TradingView divergence algorithm on
