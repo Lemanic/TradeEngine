@@ -17,6 +17,8 @@ public enum Timeframe {
     H8(Duration.ofHours(8)),
     H12(Duration.ofHours(12)),
     D1(Duration.ofDays(1)),
+    D2(Duration.ofDays(2)),
+    D3(Duration.ofDays(3)),
     W1(Duration.ofDays(7));
 
     public static Timeframe fromCode(String code) {

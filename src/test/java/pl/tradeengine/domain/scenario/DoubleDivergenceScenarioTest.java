@@ -12,7 +12,9 @@ import pl.tradeengine.domain.model.DivergenceSignal;
 import pl.tradeengine.domain.model.Timeframe;
 
 import java.time.ZonedDateTime;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,7 +35,7 @@ class DoubleDivergenceScenarioTest {
         return divergenceRepository.save(TestFixtures.divergence(tf, direction, detectedAt));
     }
 
-    // --- H12 / D1: a single divergence is enough ---
+    // --- H8 and up (H8, H12, D1, D2, D3, W1): a single divergence is enough ---
 
     @Test
     void shouldEmitAlert_whenFirstEverD1Divergence() {
@@ -71,7 +73,7 @@ class DoubleDivergenceScenarioTest {
         assertThat(scenario.onEvent(new DivergenceDetectedEvent(signal))).hasSize(1);
     }
 
-    // --- H1 / H2 / H4: still require a pair ---
+    // --- M15 to H4: still require a pair ---
 
     @Test
     void shouldReturnEmpty_whenSingleH1Divergence() {
@@ -153,11 +155,10 @@ class DoubleDivergenceScenarioTest {
     }
 
     @Test
-    void shouldTreatEveryNonHtfTimeframeAsRequiringAPair() {
-        // SINGLE_SIGNAL_TIMEFRAMES to tylko {H12, D1}. H2, H4 i H8 sa w app.strategies dla tej
-        // strategii, a dotad reprezentowal je wylacznie H1. H8 lezy miedzy H4 a H12, wiec to tu
-        // jest przypiete, po ktorej stronie granicy stoi: para, nie pojedynczy sygnal.
-        for (Timeframe tf : new Timeframe[]{Timeframe.H2, Timeframe.H4, Timeframe.H8}) {
+    void shouldTreatEveryTimeframeBelowH8AsRequiringAPair() {
+        // Granica przesunieta 2026-11-28: para obowiazuje na M15-H4, od H8 w gore wystarczy
+        // pojedyncza. H1 ma wlasne testy wyzej, tu reszta interwalow strategii ponizej H8.
+        for (Timeframe tf : new Timeframe[]{Timeframe.M15, Timeframe.M30, Timeframe.H2, Timeframe.H4}) {
             setUp();
             DivergenceSignal single = save(tf, Direction.LONG, ZonedDateTime.now());
             assertThat(scenario.onEvent(new DivergenceDetectedEvent(single)))
@@ -172,17 +173,64 @@ class DoubleDivergenceScenarioTest {
     }
 
     @Test
-    void shouldDeriveTheH8WindowFromTheEightHourCandle() {
-        // Okno to 35 swiec, czyli na H8 okolo 11,7 dnia. Test pilnuje Duration dla H8: przy
-        // pomylce (np. 8 minut zamiast 8 godzin) para z przed 11 dni przestaje sie liczyc.
-        save(Timeframe.H8, Direction.LONG, ZonedDateTime.now().minusDays(11));
-        DivergenceSignal inside = save(Timeframe.H8, Direction.LONG, ZonedDateTime.now());
+    void shouldFireOnASingleDivergence_onEveryTimeframeFromH8Up() {
+        // H8 przeszedl z pary na pojedynczy sygnal, D2 i D3 sa nowe, W1 dopiero teraz jest
+        // w tej strategii. Kazdy z nich odpala na pierwszej dywergencji, bez historii.
+        for (Timeframe tf : new Timeframe[]{Timeframe.H8, Timeframe.H12, Timeframe.D1,
+                Timeframe.D2, Timeframe.D3, Timeframe.W1}) {
+            setUp();
+            DivergenceSignal single = save(tf, Direction.SHORT, ZonedDateTime.now());
+
+            List<AlertToSend> alerts = scenario.onEvent(new DivergenceDetectedEvent(single));
+
+            assertThat(alerts).as("pojedyncza dywergencja na %s", tf).hasSize(1);
+            assertThat(alerts.get(0).getTimeframe()).isEqualTo(tf);
+            assertThat(alerts.get(0).getDirection()).isEqualTo(Direction.SHORT);
+            assertThat(alerts.get(0).getDescription())
+                    .startsWith("SingleDiv |").contains("TF " + tf.name()).contains("| x1");
+        }
+    }
+
+    @Test
+    void shouldPinWhichSideOfTheBoundaryEveryTimeframeIsOn() {
+        // Pelny podzial enuma, a nie tylko interwalow z app.strategies: nowa wartosc Timeframe
+        // dodana bez decyzji, po ktorej stronie stoi, wywali ten test zamiast cicho trafic do
+        // sciezki parowej. Granica lezy miedzy H4 a H8.
+        Set<Timeframe> single = EnumSet.of(Timeframe.H8, Timeframe.H12, Timeframe.D1,
+                Timeframe.D2, Timeframe.D3, Timeframe.W1);
+
+        for (Timeframe tf : Timeframe.values()) {
+            setUp();
+            DivergenceSignal first = save(tf, Direction.LONG, ZonedDateTime.now());
+            boolean firedAlone = !scenario.onEvent(new DivergenceDetectedEvent(first)).isEmpty();
+
+            assertThat(firedAlone)
+                    .as("%s: pojedyncza dywergencja %s", tf, single.contains(tf) ? "odpala" : "nie odpala")
+                    .isEqualTo(single.contains(tf));
+        }
+    }
+
+    @Test
+    void shouldDeriveTheH4WindowFromTheFourHourCandle() {
+        // H4 to teraz najwyzszy interwal z para. Okno to 35 swiec, czyli 140 godzin (5 dni
+        // 20 godzin): para sprzed 5 dni sie liczy, sprzed 6 dni juz nie.
+        save(Timeframe.H4, Direction.LONG, ZonedDateTime.now().minusDays(5));
+        DivergenceSignal inside = save(Timeframe.H4, Direction.LONG, ZonedDateTime.now());
         assertThat(scenario.onEvent(new DivergenceDetectedEvent(inside))).hasSize(1);
 
         setUp();
-        save(Timeframe.H8, Direction.LONG, ZonedDateTime.now().minusDays(12));
-        DivergenceSignal outside = save(Timeframe.H8, Direction.LONG, ZonedDateTime.now());
+        save(Timeframe.H4, Direction.LONG, ZonedDateTime.now().minusDays(6));
+        DivergenceSignal outside = save(Timeframe.H4, Direction.LONG, ZonedDateTime.now());
         assertThat(scenario.onEvent(new DivergenceDetectedEvent(outside))).isEmpty();
+    }
+
+    @Test
+    void shouldIgnoreAnOppositeDirectionPair_onTheBoundaryTimeframeH4() {
+        // Filtr kierunku na granicy: SHORT sprzed 4 godzin nie robi pary z nowym LONG.
+        save(Timeframe.H4, Direction.SHORT, ZonedDateTime.now().minusHours(4));
+        DivergenceSignal signal = save(Timeframe.H4, Direction.LONG, ZonedDateTime.now());
+
+        assertThat(scenario.onEvent(new DivergenceDetectedEvent(signal))).isEmpty();
     }
 
     @Test

@@ -327,4 +327,5 @@ class WebhookProcessingServiceHandlePriceUpdateTest {
 
         assertThat(fvgRepo.findById(fvg.getId()).orElseThrow().getStatus()).isEqualTo(FvgStatus.CONSUMED);
     }
+
 }

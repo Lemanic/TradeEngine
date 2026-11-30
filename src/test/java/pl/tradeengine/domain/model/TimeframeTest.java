@@ -17,6 +17,27 @@ class TimeframeTest {
     }
 
     @Test
+    void shouldMapTheMultiDayCodes() {
+        // D2 i D3 nie przychodza z TradingView (f_tf_pretty zwraca "D1" dla kazdego dziennego
+        // interwalu), tylko ze swiec skladanych w aplikacji — ale kody musza sie parsowac tak samo.
+        assertThat(Timeframe.fromCode("D2")).isEqualTo(Timeframe.D2);
+        assertThat(Timeframe.fromCode("D3")).isEqualTo(Timeframe.D3);
+    }
+
+    @Test
+    void shouldDeclareTimeframesInAscendingDuration() {
+        // Kolejnosc deklaracji to kolejnosc w Timeframe.values(), ktora StrategyController podaje
+        // w komunikacie bledu, a D2/D3 zostaly wstawione w srodek enuma. Encje zapisuja nazwe
+        // (EnumType.STRING), nie pozycje, wiec wstawienie nie przesuwa niczego w bazie.
+        Timeframe[] values = Timeframe.values();
+        for (int i = 1; i < values.length; i++) {
+            assertThat(values[i].getDuration())
+                    .as("%s po %s", values[i], values[i - 1])
+                    .isGreaterThan(values[i - 1].getDuration());
+        }
+    }
+
+    @Test
     void shouldThrow_whenCodeIsLowercase() {
         // fromCode to goly valueOf, wiec jest wrazliwy na wielkosc liter — inaczej niz
         // Direction.fromSignal, ktory podnosi do wielkich.
@@ -43,6 +64,8 @@ class TimeframeTest {
         assertThat(Timeframe.H4.getDuration()).isEqualTo(Duration.ofHours(4));
         assertThat(Timeframe.H8.getDuration()).isEqualTo(Duration.ofHours(8));
         assertThat(Timeframe.D1.getDuration()).isEqualTo(Duration.ofDays(1));
+        assertThat(Timeframe.D2.getDuration()).isEqualTo(Duration.ofDays(2));
+        assertThat(Timeframe.D3.getDuration()).isEqualTo(Duration.ofDays(3));
         assertThat(Timeframe.W1.getDuration()).isEqualTo(Duration.ofDays(7));
 
         // Konsekwencja dla FvgLtfConfirmationScenario: okno 40 swiec na M1 to rowne 40 minut.

@@ -167,6 +167,96 @@ FVG status transitions (`CREATED → TOUCHED → FILLED → CONSUMED`) and the `
 
 The DTOs in `application/dto/` are tuned for specific Pine Script payloads, not generic alerts. The `Symbol`, `Timeframe`, `Direction`, `FvgKind` mappers (`fromCode` / `fromSignal` / `fromSignalType`) define the wire contract.
 
+A planned replacement — computing these signals in the app from Hyperliquid candles, so the paid
+TradingView plan can go — is in progress: candles are collected (stage 2) and divergences are
+computed from them in shadow mode, with `HL · ` alerts next to the `TV · ` ones (stage 3). Findings, the market list and the plan are in `docs/tradingview-to-hyperliquid.md`;
+see [Market data](#market-data-candles-from-hyperliquid) for the implementation.
+
+### Market data (candles from Hyperliquid)
+
+`market-data.hyperliquid.enabled` (on in prod, off in dev/test) collects closed candles of 43
+markets into `market_candle`. It **emits no domain events** yet — that is stage 3.
+
+```
+CandleCollectionRunner (one worker thread for everything)
+  → CandleCollectionService.catchUp per market, then HyperliquidCandleStream (WebSocket, 5m)
+  → CandleStreamTracker closes candles → CandleCollectionService.onClosed
+  → CandleAggregator: M5 → M15…D1, D1 → D2, D3, W1 → MarketCandlePersistenceAdapter
+```
+
+Things that are not obvious from the code:
+
+- **Only M5 is live; everything else is built from it.** Natives come from REST only on the first
+  run (history), after an outage longer than the 17 days of M5 Hyperliquid keeps, and to replace a
+  bucket built with a hole (`AggregatedCandle.complete() == false`). Built and native candles were
+  verified identical on real data (`CandleAggregatorTest`, a real BTC day).
+- **W1 starts on Monday, not on Hyperliquid's Thursday** (`CandleBuckets`), so W1, D2 and D3 are
+  never fetched natively.
+- **Candles are closed by the clock, 5 s after their end** — Hyperliquid sends nothing at the
+  boundary, the next candle appears with its first trade (38 s late on TRB in the recording). The
+  last update before the boundary equals the REST candle; verified on recorded frames
+  (`src/test/resources/hyperliquid/ws-candle-frames.txt`). After a disconnect the candles in
+  progress are dropped and the gap is filled by REST.
+- **`ScheduledExecutorService` must not become a bean** in `MarketDataConfig`: with
+  `@EnableScheduling` Spring would run every `@Scheduled` task (portfolio, fill alerts) on it.
+- `RequestWeightBudget` caps candles at 900 of the 1200/min per IP; the first run takes ~35–40 min.
+- `symbol` in the YAML must be the name TradingView sends today (`syminfo.ticker`) — mutes and
+  signal history match it exactly. The prod names are an assumption until confirmed.
+
+**Deploy order:** `sql/market_candle_schema.sql` and `sql/shadow_divergence_schema.sql` **before**
+the jar — prod runs `validate` and the entities are scanned whether the flag is on or off.
+
+**Adding a value to `Timeframe` needs a prod migration too.** The original tables
+(`divergence_signal`, `fvg_zone`, `market_bias`, `swing_point`) carry Hibernate-generated
+`CHECK (timeframe IN (…))` constraints, and `validate` does not look at them — a new value only
+fails as an INSERT at runtime. D2/D3 were added with `sql/timeframe_checks_add_d2_d3.sql`
+(2026-11-29); do the same with the next value.
+
+#### Divergences from candles (stage 3, shadow mode)
+
+`ClosedCandleListener` → `ShadowDivergenceService` computes the TradingView divergence algorithm on
+every closed candle M15…W1 and stores it in `shadow_divergence`; with `shadow.alerts: true` (prod)
+`ShadowDivergenceAlerts` runs the double-divergence strategy on those and sends `HL · …` messages
+next to the `TV · …` ones from webhooks. Not obvious from the code:
+
+- **The live divergence alerts come from "Wavetrend in Dynamic Zones"**, ported as
+  `domain/indicator/WavetrendDivergenceDetector` (wt1, pivots 5/1, no thresholds) — 80 of 80
+  production alerts reproduced to the candle on charts that share Hyperliquid's data.
+  `backtest/indicators/WtDivergenceDetector` is Cipher B and matches 2–15% of them; it is **not**
+  the alert source, whatever older notes say.
+- **Shadow divergences never go into `divergence_signal`.** The TV-fed `DoubleDivergenceScenario`
+  pairs from that table, so one there would send a real alert. The second strategy instance reads
+  `shadow_divergence` through `ShadowDivergenceSignals`.
+- **Neither `ShadowDivergenceSignals` nor the second `DoubleDivergenceScenario` is a bean**: a
+  second `DivergenceRepository` would break injection, and `ScenarioRegistry` builds a map by
+  `name()`, so a second scenario of the same name fails startup. `MarketDataConfigTest` pins both.
+- **Do not use `PriceCandleUtils.hlc3` on these prices** — it rounds to 8 decimal places, and
+  `kPEPE` per token is ~0.000004. `ShadowDivergenceService.hlc3` keeps 16 significant digits.
+- The warm-up (300 candles per timeframe from the database) emits nothing, and alerts are skipped
+  for candles that closed more than 15 minutes ago — a restart or a gap fill never replays alerts.
+- Mutes apply to both sides: `scenarioName` stays `DOUBLE_DIVERGENCE_STRATEGY`, only the
+  description gets the prefix.
+
+#### Signal sources (stage 4)
+
+`market-data.signals.divergences` and `market-data.signals.momentum-price-fvg` (`TV` | `HL`,
+`SignalSources`) decide where each signal type comes from. Candle-made signals enter through the
+**same doors as the webhooks** — `WebhookProcessingService.record*(…, SignalSource)`, which the
+`handle*` webhook methods delegate to — so FVG lifecycle, strategies and mutes run the same code.
+
+- **Every strategy alert is prefixed with the source of the event that caused it**: `TV · ` or
+  `HL · ` (`SignalSource.label`, applied in `WebhookProcessingService.process`). Tests that compare
+  dispatched alerts compare fields, not the instance.
+- A type switched to `HL`: the webhook still answers 202 but is ignored; `HL` without candle
+  collection fails startup (`SignalSourceConfig`).
+- Momentum, price and FVG switch **together** — zones from one source touched by prices from the
+  other would be decided on mixed data.
+- From candles a swing point carries the real close price and the candle's close time; from
+  TradingView it is still price 0 and the receipt time (the Cipher B JSON has neither).
+- FVG on W1 stays off unless `signals.w1-fvg` — the TV script labelled the weekly chart `"W"`,
+  which `Timeframe.fromCode` rejects, so W1 zones never arrived from TradingView.
+- `FvgDetector` lives in `domain/indicator` now and requires the LuxAlgo `close[1]` condition.
+
 ### Alert mutes (runtime, per strategy and pair)
 
 YAML still decides which strategies exist and on which timeframes; on top of it, rules in the
@@ -972,5 +1062,11 @@ The Telegram fill alerts follow the same shape in a `fill/` sub-package (`domain
 `domain/port/fill`, `application/service/fill`, `adapter/outbound/persistence/fill`) and share
 `adapter/outbound/hyperliquid` with the portfolio — see [Fill alerts](#fill-alerts-telegram). Their
 only Spring entry points are `config/FillAlertConfig` and `adapter/inbound/FillAlertScheduler`.
+
+Candles follow the same shape in a `candle/` sub-package (`domain/model/candle`, `domain/port/candle`,
+`application/service/candle`, `adapter/outbound/persistence/candle`), with the indicators in
+`domain/indicator`, and share `adapter/outbound/hyperliquid` — see [Market data](#market-data-candles-from-hyperliquid). Their only
+Spring entry points are `config/MarketDataConfig` and `adapter/inbound/CandleCollectionRunner`; the
+schema is `sql/market_candle_schema.sql`.
 
 CSV historical data for backtests lives in `data/` (BTCUSDT, GOLD, USDPLN at H1/H4/D1/W1). Backtest output (Pine Script) goes to `output/`.

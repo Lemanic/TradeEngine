@@ -5,7 +5,11 @@ import pl.tradeengine.domain.model.Direction;
 import java.util.Optional;
 
 /**
- * Regular WaveTrend divergences, ported 1:1 from VuManChu Cipher B ({@code f_findDivs} on
+ * <b>Not the source of the live divergence alerts</b> — those come from "Wavetrend in Dynamic
+ * Zones", ported as {@code domain.indicator.WavetrendDivergenceDetector}; checked 2026-11-28, this
+ * one matches 2–15% of them. Kept as the Cipher B reference.
+ *
+ * <p>Regular WaveTrend divergences, ported 1:1 from VuManChu Cipher B ({@code f_findDivs} on
  * {@code wt2}). Mirrors the indicator's "Divergence buy/sell circle" with its default inputs:
  * WT regular divergences on, the 2nd range on, RSI and Stoch divergences off, hidden off.
  *

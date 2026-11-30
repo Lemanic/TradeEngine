@@ -22,7 +22,7 @@ app:
   strategies:
     - name: DOUBLE_DIVERGENCE_STRATEGY
       enabled: false
-      timeframes: [ M15, M30, H1, H2, H4, H8, H12, D1 ]
+      timeframes: [ M15, M30, H1, H2, H4, H8, H12, D1, D2, D3, W1 ]
     - name: FVG_KEYLEVEL_DIVERGENCE_STRATEGY
       enabled: false
       timeframes: [ M5, M15, H1, H4 ]
@@ -219,3 +219,12 @@ portfolio:
       - label: "Trezor"
         address: ${PORTFOLIO_TREZOR_EVM_ADDRESS:}
         networks: [ bsc ]
+# Świece z Hyperliquid (docs/tradingview-to-hyperliquid.md). W dev wyłączone — po włączeniu
+# pierwsze uruchomienie pobiera historię tych trzech rynków (kilka minut). Pełna lista: prod.
+market-data:
+  hyperliquid:
+    enabled: false
+    markets:
+      - { coin: TAO, symbol: TAOBUSD }
+      - { coin: "xyz:XYZ100", symbol: "XYZ100USDC.P" }
+      - { coin: kPEPE, symbol: PEPEUSD, price-multiplier: 0.001 }

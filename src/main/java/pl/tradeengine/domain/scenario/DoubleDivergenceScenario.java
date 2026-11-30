@@ -27,8 +27,10 @@ public class DoubleDivergenceScenario implements Scenario {
      * Timeframes on which a single divergence already fires an alert — no lookback query and no
      * second signal required. On HTF one divergence carries enough weight on its own, and waiting
      * for a pair inside the {@link #CANDLE_LOOKBACK_WINDOW} would mean waiting over a month on D1.
+     * From H8 up; M15 to H4 still need a pair.
      */
-    private static final Set<Timeframe> SINGLE_SIGNAL_TIMEFRAMES = EnumSet.of(Timeframe.H12, Timeframe.D1);
+    private static final Set<Timeframe> SINGLE_SIGNAL_TIMEFRAMES = EnumSet.of(
+            Timeframe.H8, Timeframe.H12, Timeframe.D1, Timeframe.D2, Timeframe.D3, Timeframe.W1);
 
     private final DivergenceRepository divergenceRepository;
 

@@ -29,6 +29,18 @@ public final class HyperliquidResponses {
     public record DelegatorSummary(BigDecimal delegated) {}
 
     /**
+     * Jedna świeca z {@code candleSnapshot} albo z kanału {@code candle} WebSocketu — oba podają
+     * ten sam obiekt.
+     *
+     * <p>{@code t} to otwarcie, {@code T} — ostatnia milisekunda świecy (otwarcie + długość − 1).
+     * {@code s} to coin ({@code "BTC"}, {@code "xyz:XYZ100"}), {@code i} — interwał ({@code "5m"}),
+     * {@code n} — liczba transakcji. Ceny i wolumen przychodzą jako napisy dziesiętne.
+     */
+    public record CandleEntry(Long t, Long T, String s, String i,
+                              BigDecimal o, BigDecimal c, BigDecimal h, BigDecimal l,
+                              BigDecimal v, Long n) {}
+
+    /**
      * Jeden zrealizowany fill z {@code userFills}/{@code userFillsByTime}.
      *
      * <p>Wszystkie pola są obiektami, nie primitywami, bo API pomija te, które są puste

@@ -13,6 +13,8 @@ import pl.tradeengine.domain.model.Timeframe;
 
 import java.math.BigDecimal;
 
+import java.time.ZonedDateTime;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -98,5 +100,23 @@ class WebhookProcessingServiceEventEmissionTest {
         // inaczej kazda swieca w strefie generowalaby alert.
         assertThat(h.scenario.allOfType(FvgTouchedEvent.class)).isEmpty();
         assertThat(h.scenario.allOfType(PriceCandleEvent.class)).hasSize(2);
+    }
+
+    // --- ze swiec (zrodlo HL): czasy w cyklu zycia strefy to zamkniecie swiecy ---
+
+    @Test
+    void fromTheCandles_theZoneIsTouchedAtTheCandleClose_notAtTheWallClock() {
+        WebhookChainHarness h = WebhookChainHarness.silent();
+        TestFixtures.saveFvg(h.fvgRepo, Timeframe.H4, Direction.LONG, new BigDecimal("60000"), new BigDecimal("61000"),
+                FvgStatus.CREATED);
+        ZonedDateTime close = ZonedDateTime.parse("2026-11-20T10:05:00Z");
+
+        h.service.recordPriceUpdate(new pl.tradeengine.domain.model.PriceCandle(TestFixtures.BTC, Timeframe.M5,
+                        close.minusMinutes(5), close, new BigDecimal("61200"), new BigDecimal("61300"),
+                        new BigDecimal("60500"), new BigDecimal("60800")),
+                close, pl.tradeengine.domain.model.SignalSource.HL);
+
+        assertThat(h.fvgRepo.findById(1L).orElseThrow().getStatus()).isEqualTo(FvgStatus.TOUCHED);
+        assertThat(h.fvgRepo.findById(1L).orElseThrow().getTouchedAt()).isEqualTo(close);
     }
 }
