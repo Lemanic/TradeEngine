@@ -274,3 +274,7 @@ market-data:
       - { coin: "xyz:SPCX", symbol: "SPCXUSDC.P" }
       - { coin: kBONK, symbol: BONKUSD, price-multiplier: 0.001 }
       - { coin: TRB, symbol: TRBUSD }
+      # Dopisane 2026-11-30, bez alertów na TV — ticker w konwencji wykresów HYPERLIQUID:xyz
+      # (jak ANTUSDC.P, SPCXUSDC.P); niepotwierdzony, bo TV nic pod nim jeszcze nie wysłał.
+      - { coin: "xyz:DRAM", symbol: "DRAMUSDC.P" }
+      - { coin: "xyz:NVDA", symbol: "NVDAUSDC.P" }

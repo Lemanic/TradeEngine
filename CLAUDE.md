@@ -174,7 +174,7 @@ see [Market data](#market-data-candles-from-hyperliquid) for the implementation.
 
 ### Market data (candles from Hyperliquid)
 
-`market-data.hyperliquid.enabled` (on in prod, off in dev/test) collects closed candles of 40
+`market-data.hyperliquid.enabled` (on in prod, off in dev/test) collects closed candles of 43
 markets into `market_candle`. It **emits no domain events** yet — that is stage 3.
 
 ```

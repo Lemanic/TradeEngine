@@ -248,8 +248,9 @@ i dalej łączą się ze wszystkim, co przyszło z TV.
 | `PEPEUSD`, `FLOKIUSD` | `kPEPE`, `kFLOKI` | mnożnik 0.001 |
 | `AAVEUSD` `ALGOUSD` `BCHUSD` `BNBUSD` `CAKEUSD` `CRVUSD` `DASHUSD` `DOGEUSD` `FARTCOINUSD` `FETUSD` `HBARUSD` `ICPUSD` `INJUSD` `KASUSD` `LINKUSD` `LTCUSD` `NEARUSD` `ONDOUSD` `RENDERUSD` `SUIUSD` `SUPERUSD` `VIRTUALUSD` `XLMUSD` | ta sama nazwa bez `USD` | |
 | `SPCXUSDC.P`, `BONKUSD`, `TRBUSD` | `xyz:SPCX`, `kBONK`, `TRB` | nie było ich na liście, ale alerty mają — nazwy potwierdzone eksportem |
+| `DRAMUSDC.P`, `NVDAUSDC.P` | `xyz:DRAM`, `xyz:NVDA` | dopisane 2026-11-30, bez alertów na TV — ticker w konwencji `HYPERLIQUID:`, niepotwierdzony; historia HL od 2026-05-04 (DRAM) i 2025-11-12 (NVDA) |
 
-Razem **41 rynków**. Zmiana nazwy po fakcie to `UPDATE market_candle SET symbol = … WHERE symbol = …`.
+Razem **43 rynki** (41 z 2026-11-28 + DRAM i NVDA). Zmiana nazwy po fakcie to `UPDATE market_candle SET symbol = … WHERE symbol = …`.
 
 **Pominięte — z listy tickerów TV, a nie ma ich na Hyperliquid:**
 
@@ -575,7 +576,7 @@ zamknięta świeca dowolnego interwału → LiveCandleProcessor (WaveTrend / WtD
   idą wyłącznie dla świec zamkniętych po starcie, więc restart niczego nie powtórzy.
 - Webhooki `/webhooks/*` zostają — jako zapasowe wejście albo do ręcznego testu.
 
-Konfiguracja (prod: 40 rynków w `application-prod.yml`; interwały są stałe w kodzie, nie w YAML):
+Konfiguracja (prod: 43 rynki w `application-prod.yml`; interwały są stałe w kodzie, nie w YAML):
 
 ```yaml
 market-data:
@@ -675,7 +676,7 @@ nie zmienia.
 - `market_candle` + `sql/market_candle_schema.sql` (sprawdzony na Postgresie 15: Hibernate
   `validate` przechodzi, zapis/nadpisanie/usuwanie działają), retencja, rozgrzewka, restart z bazy,
   przestój > 17 dni (wyższe interwały natywnie);
-- 40 rynków w `application-prod.yml` (`enabled: true`), 3 w dev (`enabled: false`).
+- 43 rynki w `application-prod.yml` (`enabled: true`), 3 w dev (`enabled: false`).
 - Testy (stan 591, było 481): `CandleAggregatorTest` (w tym **prawdziwa doba BTC** — H1 i D1
   złożone z 288 M5 = natywne z HL), `CandleBucketsTest`, `CandleStreamTrackerTest` (odtwarza
   **nagrane ramki**: świeca 14:30 oddana z wartościami równymi REST, TRB/kFLOKI zamknięte

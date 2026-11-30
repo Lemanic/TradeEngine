@@ -24,9 +24,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class MarketDataPropertiesTest {
 
-    /** 41 rynkow uzgodnionych 2026-11-28 (40 z pierwszej listy + BTC z listy tickerow TV). */
+    /** 41 rynkow uzgodnionych 2026-11-28 (40 z pierwszej listy + BTC z listy tickerow TV) + DRAM i NVDA z 2026-11-30. */
     private static final List<String> PROD_COINS = List.of(
-            "xyz:XYZ100", "xyz:GOLD", "xyz:ANT", "xyz:SPCX", "xyz:SMSN",
+            "xyz:XYZ100", "xyz:GOLD", "xyz:ANT", "xyz:SPCX", "xyz:SMSN", "xyz:DRAM", "xyz:NVDA",
             "BTC", "TAO", "ETH", "HYPE", "AAVE", "ALGO", "ASTER", "BCH", "BNB", "kBONK", "CAKE", "CRV", "DASH", "DOGE",
             "FARTCOIN", "FET", "kFLOKI", "HBAR", "ICP", "INJ", "KAS", "LINK", "LIT", "LTC", "NEAR", "ONDO",
             "PENGU", "kPEPE", "PURR", "RENDER", "SKY", "SUI", "SUPER", "TRB", "VIRTUAL", "XLM");
@@ -51,7 +51,7 @@ class MarketDataPropertiesTest {
     void prodMarketsPassTheStartupValidation_withUniqueSymbols() throws IOException {
         List<Market> markets = MarketDataConfig.markets(bind("application-prod.yml").getHyperliquid().getMarkets());
 
-        assertThat(markets).hasSize(41);
+        assertThat(markets).hasSize(43);
         assertThat(markets).extracting(m -> m.symbol().code()).doesNotHaveDuplicates().doesNotContainNull();
     }
 
@@ -67,6 +67,8 @@ class MarketDataPropertiesTest {
                 Map.entry("BTC", "BTCUSD"),
                 Map.entry("xyz:XYZ100", "XYZ100USDC.P"),
                 Map.entry("xyz:ANT", "ANTUSDC.P"),
+                Map.entry("xyz:DRAM", "DRAMUSDC.P"),
+                Map.entry("xyz:NVDA", "NVDAUSDC.P"),
                 Map.entry("xyz:SMSN", "005930"),
                 Map.entry("TAO", "TAOBUSD"),
                 Map.entry("ASTER", "ASTER2USD"),
