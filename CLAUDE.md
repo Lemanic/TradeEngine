@@ -565,9 +565,11 @@ both PLN and USD and chose a single sum per currency over dated entries, so each
   converted against a snapshot worth zero — no number beats one on a guessed rate.
 - Because the totals carry no dates, `change.h24/d7/d30` still **include** deposits; a deposit looks
   like a gain there. Netting flows out of those would need dated entries — a deliberate non-goal.
-- In production the write path must be covered by the path-scoped Access application (the one with
-  the `tradeengine-staking` service token), otherwise `PUT` from outside gets a `302`; see
-  [Two Access applications](#two-access-applications-two-sessions).
+- In production the `tradeengine-staking` service token needs a **Service Auth policy on the
+  host-wide `portfolio` application** to reach `/deposits` (and `/summary`, which `staking list`
+  reads); otherwise `scripts/staking` gets a `302`. **Do not add `/summary` to the path-scoped
+  application instead**: the dashboard fetches it with the host-wide cookie and would get a `302`
+  — the trap described in [Two Access applications](#two-access-applications-two-sessions).
 
 #### Coinbase
 

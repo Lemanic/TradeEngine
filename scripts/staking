@@ -6,7 +6,7 @@
 #   ~/.config/tradeengine/cf_secret  — Client Secret
 #
 # Użycie:
-#   staking list                 — wypisz pozycje i aktualne ilości
+#   staking list [pln]           — cały portfel jak na dashboardzie + ręczne pozycje i wpłaty
 #   staking tao 11.417           — ustaw ilość (skróty: tao, trb, bch)
 #   staking tao-staking 11.417   — albo pełny klucz
 #   staking snapshot             — wymuś snapshot, żeby zmiana weszła na wykres
@@ -70,8 +70,101 @@ body_or_die() {
 
 case "${1-}" in
   list)
+    # Cały portfel jak na dashboardzie: ostatni snapshot (wszystkie pozycje), wynik względem
+    # wpłat i to, co wpisuje się ręcznie. `staking list pln` pokazuje kwoty w złotówkach.
+    cur="${(U)${2:-usd}}"
+    [[ "$cur" == PLN || "$cur" == USD ]] || die "waluta listy to usd albo pln, dostałem: ${2-}"
     load_creds
-    check "$(call GET "$BASE/manual-holdings")"
+    # Każda część osobno i bez body_or_die: brak jednej (ścieżka spoza tokena, backend bez
+    # wpłat) nie może zabrać pozostałych.
+    summary_raw="$(call GET "$BASE/summary?currency=$cur")"
+    holdings_raw="$(call GET "$BASE/manual-holdings")"
+    deposits_raw="$(call GET "$BASE/deposits")"
+    python3 - "$summary_raw" "$holdings_raw" "$deposits_raw" <<'PY'
+import json
+import sys
+from datetime import datetime
+from decimal import Decimal
+
+SHORT = {"tao-staking": "tao", "trb-staking": "trb", "trezor-bch": "bch"}
+
+
+def split(raw):
+    body, _, code = raw.rpartition("\n")
+    return code, body
+
+
+def when(stamp):
+    if not stamp:
+        return "nigdy"
+    moment = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone()
+    return moment.strftime("%Y-%m-%d %H:%M")
+
+
+def money(value):
+    return f"{Decimal(value):,.2f}".replace(",", " ")
+
+
+def amount(value):
+    # 8 miejsc wystarcza i dla satoshi; pełne 18 miejsc tokenów ERC-20 rozjeżdża kolumnę.
+    return format(Decimal(value).quantize(Decimal("0.00000001")).normalize(), "f")
+
+
+def unavailable(code, path):
+    if code.startswith("30"):
+        return (f"niedostępne: token nie ma dostępu do {path}.\n"
+                "  Dodaj politykę Service Auth (token tradeengine-staking) do aplikacji Access\n"
+                "  `portfolio` (cały host). NIE dopisuj ścieżki do portfolio-manual-holdings —\n"
+                "  przeglądarka straciłaby do niej dostęp i dashboard pokazałby błąd.")
+    if code == "404":
+        return "niedostępne: backend jeszcze tego nie ma (wdróż nową jarkę)"
+    if code == "204":
+        return "brak danych: nie ma jeszcze żadnego snapshotu"
+    return f"niedostępne: HTTP {code}"
+
+
+code, body = split(sys.argv[1])
+if code == "200":
+    s = json.loads(body, parse_float=Decimal)
+    cur = s["currency"]
+    stale = "" if s["complete"] else "   (niepełny: część źródeł nie odpowiedziała)"
+    print(f"Portfel  {money(s['total'])} {cur}   snapshot {when(s['takenAt'])}{stale}")
+    inv = s.get("invested")
+    if inv:
+        pnl = inv["pnl"]
+        sign = "+" if pnl["abs"] >= 0 else ""
+        print(f"Od wpłat  wpłacono {money(inv['value'])} {cur}   wynik {sign}{money(pnl['abs'])} {cur} ({sign}{Decimal(pnl['pct']):.2f} %)")
+    print()
+    print(f"  {'Aktywo':<7}{'Źródło':<14}{'Sieć':<14}{'Ilość':>18}{'Wartość ' + cur:>16}{'%':>8}")
+    for p in sorted(s["positions"], key=lambda p: p["value"], reverse=True):
+        mark = "  *" if p["stale"] else ""
+        print(f"  {p['asset']:<7}{p['source']:<14}{p['network']:<14}{amount(p['amount']):>18}"
+              f"{money(p['value']):>16}{Decimal(p['pct']):>7.1f}%{mark}")
+    if any(p["stale"] for p in s["positions"]):
+        print("  * ilość przeniesiona z poprzedniego snapshotu — źródło nie odpowiedziało")
+else:
+    print("Portfel")
+    print("  " + unavailable(code, "api/portfolio/summary"))
+
+print()
+print("Ręczne (zmieniasz: staking tao|trb|bch <ilość>)")
+code, body = split(sys.argv[2])
+if code == "200":
+    for h in json.loads(body, parse_float=Decimal):
+        name = SHORT.get(h["key"], h["key"])
+        print(f"  {name:<7}{h['asset']:<7}{amount(h['amount']):>18}   zmiana {when(h['updatedAt'])}")
+else:
+    print("  " + unavailable(code, "api/portfolio/manual-holdings"))
+
+print()
+print("Wpłaty netto (zmieniasz: staking deposit pln +kwota)")
+code, body = split(sys.argv[3])
+if code == "200":
+    for d in json.loads(body, parse_float=Decimal):
+        print(f"  {d['currency']:<7}{money(d['amount']):>25}   zmiana {when(d['updatedAt'])}")
+else:
+    print("  " + unavailable(code, "api/portfolio/deposits"))
+PY
     ;;
   snapshot)
     load_creds
@@ -79,14 +172,14 @@ case "${1-}" in
     HINT="snapshot jest poza zakresem tego tokena (aplikacja Access pokrywa tylko
     api/portfolio/manual-holdings). Wymuś go na maszynie prod:
         curl.exe -X POST http://localhost:8080/api/portfolio/snapshots
-albo dodaj ścieżkę api/portfolio/snapshots do aplikacji portfolio-manual-holdings.
+albo dodaj politykę Service Auth z tym tokenem do aplikacji Access portfolio (cały host).
 Snapshot i tak leci sam o pełnej godzinie UTC." \
       check "$(call POST "$BASE/snapshots")"
     ;;
   deposits)
     load_creds
-    HINT="Access odrzucił token na api/portfolio/deposits — dopisz tę ścieżkę do aplikacji
-    portfolio-manual-holdings (tej z service tokenem) w Zero Trust." \
+    HINT="Access odrzucił token na api/portfolio/deposits — dodaj politykę Service Auth
+    (token tradeengine-staking) do aplikacji Access portfolio (cały host) w Zero Trust." \
       check "$(call GET "$BASE/deposits")"
     ;;
   deposit)
@@ -98,8 +191,8 @@ Snapshot i tak leci sam o pełnej godzinie UTC." \
     [[ "$cur" == PLN || "$cur" == USD ]] || die "podaj walutę PLN albo USD, np. staking deposit pln +500"
     [[ "$amount" =~ '^[+-]?[0-9]+(\.[0-9]{1,2})?$' ]] || die "kwota musi być liczbą z kropką i najwyżej dwoma miejscami po przecinku (z + albo - dla wpłaty/wypłaty), dostałem: ${amount:-nic}"
     load_creds
-    export HINT="Access odrzucił token na api/portfolio/deposits — dopisz tę ścieżkę do aplikacji
-    portfolio-manual-holdings (tej z service tokenem) w Zero Trust."
+    export HINT="Access odrzucił token na api/portfolio/deposits — dodaj politykę Service Auth
+    (token tradeengine-staking) do aplikacji Access portfolio (cały host) w Zero Trust."
 
     if [[ "$amount" == [+-]* ]]; then
       current_json="$(body_or_die "$(call GET "$BASE/deposits")")"
@@ -121,7 +214,7 @@ print(before, after)' "$current_json" "$cur" "$amount")"
     print -- "\nWynik względem wpłat jest w summary od razu — bez snapshotu."
     ;;
   ""|-h|--help)
-    print -- "użycie: staking list | staking <klucz> <ilość> | staking snapshot | staking deposits | staking deposit <pln|usd> <+wpłata|-wypłata|suma>"
+    print -- "użycie: staking list [pln] | staking <klucz> <ilość> | staking snapshot | staking deposits | staking deposit <pln|usd> <+wpłata|-wypłata|suma>"
     print -- "klucze: tao, trb, bch (lub pełne: tao-staking, trb-staking, trezor-bch)"
     ;;
   *)
