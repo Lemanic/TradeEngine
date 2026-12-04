@@ -1,0 +1,142 @@
+#!/bin/zsh
+# Aktualizacja ręcznych pozycji portfela przez Cloudflare Access service token.
+#
+# Poświadczenia leżą w osobnych plikach, nie w tym skrypcie i nie w historii powłoki:
+#   ~/.config/tradeengine/cf_id      — Client ID (kończy się na .access)
+#   ~/.config/tradeengine/cf_secret  — Client Secret
+#
+# Użycie:
+#   staking list                 — wypisz pozycje i aktualne ilości
+#   staking tao 11.417           — ustaw ilość (skróty: tao, trb, bch)
+#   staking tao-staking 11.417   — albo pełny klucz
+#   staking snapshot             — wymuś snapshot, żeby zmiana weszła na wykres
+#   staking deposits             — wypisz sumy wpłat (PLN, USD)
+#   staking deposit pln +500     — wpłata: dodaj 500 do obecnej sumy wpłat w PLN
+#   staking deposit usd -200     — wypłata: odejmij 200 od sumy wpłat w USD
+#   staking deposit pln 30000    — ustaw CAŁĄ sumę wpłat netto w PLN (nadpisuje)
+
+set -euo pipefail
+
+CFG="${TRADEENGINE_CFG:-$HOME/.config/tradeengine}"
+# Nadpisywalne do testów na lokalnym backendzie dev (tam nie ma Access, nagłówki są ignorowane).
+BASE="${TRADEENGINE_BASE:-https://portfolio.tradeengine.app/api/portfolio}"
+
+die() { print -u2 -- "staking: $1"; exit 1 }
+
+# Poświadczenia czytane leniwie, żeby pomoc i walidacja działały bez nich.
+typeset -ga AUTH
+load_creds() {
+  [[ -r "$CFG/cf_id" && -r "$CFG/cf_secret" ]] || die \
+"brak poświadczeń. Skopiuj Client ID w przeglądarce i uruchom:
+    pbpaste | tr -d '[:space:]' > $CFG/cf_id
+potem skopiuj Client Secret i:
+    pbpaste | tr -d '[:space:]' > $CFG/cf_secret
+    chmod 600 $CFG/cf_id $CFG/cf_secret"
+
+  local id secret
+  id="$(<"$CFG/cf_id")"
+  secret="$(<"$CFG/cf_secret")"
+  [[ -n "$id" && -n "$secret" ]] || die "pliki z poświadczeniami są puste"
+
+  # Nagłówki w tablicy — curl nigdy nie widzi ich jako tekstu komendy.
+  AUTH=(-H "CF-Access-Client-Id: $id" -H "CF-Access-Client-Secret: $secret")
+}
+
+# Kod HTTP w ostatniej linii, ciało powyżej — pozwala rozpoznać 302 od Access.
+call() {
+  local method="$1" url="$2"; shift 2
+  curl -sS -X "$method" "$url" "${AUTH[@]}" -w $'\n%{http_code}' "$@"
+}
+
+check() {
+  local out="$1" code="${1##*$'\n'}" body="${1%$'\n'*}"
+  case "$code" in
+    200|201) print -r -- "$body" | python3 -m json.tool 2>/dev/null || print -r -- "$body" ;;
+    30*) die "${HINT:-Access odrzucił token (HTTP $code). Sprawdź, czy polityka Service Auth jest dowiązana do aplikacji i czy Client ID kończy się na .access}" ;;
+    404) print -r -- "$body"; die "nieznany klucz (HTTP 404) — dostępne klucze wypisze: staking list" ;;
+    *) print -r -- "$body"; die "HTTP $code" ;;
+  esac
+}
+
+# Jak check, ale oddaje surowe ciało do dalszego liczenia zamiast je wypisywać.
+body_or_die() {
+  local code="${1##*$'\n'}" body="${1%$'\n'*}"
+  case "$code" in
+    200) print -r -- "$body" ;;
+    30*) die "${HINT:-Access odrzucił token (HTTP $code)}" ;;
+    *) print -u2 -r -- "$body"; die "HTTP $code" ;;
+  esac
+}
+
+case "${1-}" in
+  list)
+    load_creds
+    check "$(call GET "$BASE/manual-holdings")"
+    ;;
+  snapshot)
+    load_creds
+    # Token obejmuje tylko /api/portfolio/manual-holdings — snapshoty są poza jego zakresem.
+    HINT="snapshot jest poza zakresem tego tokena (aplikacja Access pokrywa tylko
+    api/portfolio/manual-holdings). Wymuś go na maszynie prod:
+        curl.exe -X POST http://localhost:8080/api/portfolio/snapshots
+albo dodaj ścieżkę api/portfolio/snapshots do aplikacji portfolio-manual-holdings.
+Snapshot i tak leci sam o pełnej godzinie UTC." \
+      check "$(call POST "$BASE/snapshots")"
+    ;;
+  deposits)
+    load_creds
+    HINT="Access odrzucił token na api/portfolio/deposits — dopisz tę ścieżkę do aplikacji
+    portfolio-manual-holdings (tej z service tokenem) w Zero Trust." \
+      check "$(call GET "$BASE/deposits")"
+    ;;
+  deposit)
+    # Dwa tryby:
+    #   staking deposit pln 30000   — CAŁA suma netto (nadpisuje)
+    #   staking deposit pln +500    — wpłata: pobiera obecną sumę i dodaje
+    #   staking deposit pln -1200   — wypłata: pobiera obecną sumę i odejmuje
+    cur="${(U)${2-}}"; amount="${3-}"
+    [[ "$cur" == PLN || "$cur" == USD ]] || die "podaj walutę PLN albo USD, np. staking deposit pln +500"
+    [[ "$amount" =~ '^[+-]?[0-9]+(\.[0-9]{1,2})?$' ]] || die "kwota musi być liczbą z kropką i najwyżej dwoma miejscami po przecinku (z + albo - dla wpłaty/wypłaty), dostałem: ${amount:-nic}"
+    load_creds
+    export HINT="Access odrzucił token na api/portfolio/deposits — dopisz tę ścieżkę do aplikacji
+    portfolio-manual-holdings (tej z service tokenem) w Zero Trust."
+
+    if [[ "$amount" == [+-]* ]]; then
+      current_json="$(body_or_die "$(call GET "$BASE/deposits")")"
+      # Decimal, nie float: 0.1 + 0.2 ma dać 0.30, a nie 0.30000000000000004.
+      read -r before after <<< "$(python3 -c '
+import json, sys
+from decimal import Decimal
+totals = {d["currency"]: d["amount"] for d in json.loads(sys.argv[1], parse_float=Decimal)}
+before = Decimal(totals.get(sys.argv[2], 0)).quantize(Decimal("0.01"))
+after = (before + Decimal(sys.argv[3])).quantize(Decimal("0.01"))
+print(before, after)' "$current_json" "$cur" "$amount")"
+      [[ "$after" != -* ]] || die "wypłata ${amount#-} $cur jest większa niż suma wpłat $before $cur — suma nie może zejść poniżej zera"
+      print -- "$cur: $before → $after  ($amount)"
+      amount="$after"
+    fi
+
+    check "$(call PUT "$BASE/deposits/$cur" \
+      -H "Content-Type: application/json" -d "{\"amount\": $amount}")"
+    print -- "\nWynik względem wpłat jest w summary od razu — bez snapshotu."
+    ;;
+  ""|-h|--help)
+    print -- "użycie: staking list | staking <klucz> <ilość> | staking snapshot | staking deposits | staking deposit <pln|usd> <+wpłata|-wypłata|suma>"
+    print -- "klucze: tao, trb, bch (lub pełne: tao-staking, trb-staking, trezor-bch)"
+    ;;
+  *)
+    key="$1"; amount="${2-}"
+    [[ -n "$amount" ]] || die "podaj ilość, np. staking tao 11.417"
+    # Kropka, nie przecinek — API odrzuca przecinek jako invalid_body.
+    [[ "$amount" =~ '^[0-9]+(\.[0-9]+)?$' ]] || die "ilość musi być liczbą z kropką dziesiętną, dostałem: $amount"
+    load_creds
+    case "$key" in
+      tao) key=tao-staking ;;
+      trb) key=trb-staking ;;
+      bch) key=trezor-bch ;;
+    esac
+    check "$(call PUT "$BASE/manual-holdings/$key" \
+      -H "Content-Type: application/json" -d "{\"amount\": $amount}")"
+    print -- "\nZmiana wejdzie na wykres po następnym snapshocie: staking snapshot"
+    ;;
+esac
