@@ -63,3 +63,12 @@ CREATE TABLE hyperliquid_fill
 );
 
 CREATE INDEX idx_hyperliquid_fill_time ON hyperliquid_fill (fill_time DESC);
+
+-- Wpłaty netto do portfela: jedna suma na walutę. Na bazie, która powstała wcześniej, uruchom
+-- samo sql/portfolio_deposit_schema.sql.
+CREATE TABLE portfolio_deposit
+(
+    currency   VARCHAR(3) PRIMARY KEY CHECK (currency IN ('USD', 'PLN')),
+    amount     NUMERIC(20, 2)           NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+);

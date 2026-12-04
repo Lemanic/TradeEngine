@@ -8,10 +8,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import pl.tradeengine.application.service.portfolio.DepositService;
+import pl.tradeengine.application.service.portfolio.InMemoryDepositRepository;
 import pl.tradeengine.application.service.portfolio.InMemoryManualHoldingRepository;
 import pl.tradeengine.application.service.portfolio.ManualHoldingService;
 import pl.tradeengine.application.service.portfolio.PortfolioQueryService;
 import pl.tradeengine.application.service.portfolio.PortfolioSnapshotService;
+import pl.tradeengine.domain.model.portfolio.FiatCurrency;
 import pl.tradeengine.domain.model.portfolio.PortfolioPosition;
 import pl.tradeengine.domain.model.portfolio.PortfolioSnapshot;
 import pl.tradeengine.portfolio.FakePriceProvider;
@@ -46,6 +49,8 @@ class PortfolioControllerTest {
     private static final Instant TAKEN_AT = Instant.parse("2026-10-04T07:00:00Z");
     static final InMemoryPortfolioSnapshotRepository REPOSITORY = new InMemoryPortfolioSnapshotRepository();
 
+    static final InMemoryDepositRepository DEPOSITS = new InMemoryDepositRepository();
+
     static final InMemoryManualHoldingRepository MANUAL_AMOUNTS = new InMemoryManualHoldingRepository();
 
     /** Dwie zadeklarowane pozycje, zegar staly, zeby updatedAt bylo przewidywalne. */
@@ -61,7 +66,12 @@ class PortfolioControllerTest {
 
         @Bean
         PortfolioQueryService portfolioQueryService() {
-            return new PortfolioQueryService(REPOSITORY);
+            return new PortfolioQueryService(REPOSITORY, DEPOSITS);
+        }
+
+        @Bean
+        DepositService depositService() {
+            return new DepositService(DEPOSITS, Clock.fixed(TAKEN_AT, ZoneOffset.UTC));
         }
 
         @Bean
@@ -368,5 +378,115 @@ class PortfolioControllerTest {
                         .content("{\"amount\": 1}"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error").value("unknown_key"));
+    }
+
+    // --- wplaty ---------------------------------------------------------------------------------
+
+    @Test
+    void summaryCarriesInvestedWithPnlInPercentagePoints() throws Exception {
+        REPOSITORY.clear();
+        DEPOSITS.clear();
+        store(TAKEN_AT, "10000", "37000", true);
+        DEPOSITS.save(FiatCurrency.PLN,
+                new BigDecimal("18500"), TAKEN_AT);
+        DEPOSITS.save(FiatCurrency.USD,
+                new BigDecimal("2000"), TAKEN_AT);
+
+        mockMvc.perform(get("/api/portfolio/summary").param("currency", "PLN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.invested.value").value(25900.00))
+                .andExpect(jsonPath("$.invested.pnl.abs").value(11100.00))
+                .andExpect(jsonPath("$.invested.pnl.pct").value(42.8571));
+    }
+
+    @Test
+    void investedIsAnExplicitNullNotAMissingKey() throws Exception {
+        REPOSITORY.clear();
+        DEPOSITS.clear();
+        store(TAKEN_AT, "100", "370", true);
+
+        String body = mockMvc.perform(get("/api/portfolio/summary"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(body).contains("\"invested\":null");
+    }
+
+    @Test
+    void depositsListBothCurrenciesEvenWhenUnset() throws Exception {
+        DEPOSITS.clear();
+
+        mockMvc.perform(get("/api/portfolio/deposits"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].currency").value("USD"))
+                .andExpect(jsonPath("$[0].amount").value(0))
+                .andExpect(jsonPath("$[0].updatedAt").value(nullValue()))
+                .andExpect(jsonPath("$[1].currency").value("PLN"));
+    }
+
+    @Test
+    void putDepositStoresTheTotalAndShowsInSummaryWithoutASnapshot() throws Exception {
+        REPOSITORY.clear();
+        DEPOSITS.clear();
+        store(TAKEN_AT, "100", "370", true);
+
+        mockMvc.perform(put("/api/portfolio/deposits/USD")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": 80}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currency").value("USD"))
+                .andExpect(jsonPath("$.amount").value(80))
+                .andExpect(jsonPath("$.updatedAt").value("2026-10-04T07:00:00Z"));
+
+        mockMvc.perform(get("/api/portfolio/summary"))
+                .andExpect(jsonPath("$.invested.value").value(80.00))
+                .andExpect(jsonPath("$.invested.pnl.abs").value(20.00))
+                .andExpect(jsonPath("$.invested.pnl.pct").value(25.0));
+    }
+
+    @Test
+    void putDepositAcceptsZero() throws Exception {
+        mockMvc.perform(put("/api/portfolio/deposits/PLN")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": 0}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void putDepositRejectsANegativeTotal() throws Exception {
+        mockMvc.perform(put("/api/portfolio/deposits/PLN")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": -1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("invalid_amount"));
+    }
+
+    @Test
+    void putDepositRejectsFractionsOfACent() throws Exception {
+        mockMvc.perform(put("/api/portfolio/deposits/PLN")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": 10.005}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("invalid_amount"));
+    }
+
+    @Test
+    void putDepositAcceptsTrailingZerosBeyondTheCents() throws Exception {
+        mockMvc.perform(put("/api/portfolio/deposits/PLN")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": 10.5000}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void putDepositRejectsAMissingAmount() throws Exception {
+        mockMvc.perform(put("/api/portfolio/deposits/PLN")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("missing_amount"));
+    }
+
+    @Test
+    void putDepositOnAnUnknownCurrencyIs404() throws Exception {
+        mockMvc.perform(put("/api/portfolio/deposits/EUR")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": 1}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("unknown_currency"));
     }
 }

@@ -1,6 +1,7 @@
 package pl.tradeengine.application.service.portfolio;
 
 import org.junit.jupiter.api.Test;
+import pl.tradeengine.application.dto.portfolio.InvestedDto;
 import pl.tradeengine.application.dto.portfolio.PortfolioHistoryResponse;
 import pl.tradeengine.application.dto.portfolio.PortfolioSummaryResponse;
 import pl.tradeengine.application.dto.portfolio.PositionDto;
@@ -25,7 +26,8 @@ class PortfolioQueryServiceTest {
     private static final Instant NOW = Instant.parse("2026-10-04T07:00:00Z");
 
     private final InMemoryPortfolioSnapshotRepository repository = new InMemoryPortfolioSnapshotRepository();
-    private final PortfolioQueryService service = new PortfolioQueryService(repository);
+    private final InMemoryDepositRepository deposits = new InMemoryDepositRepository();
+    private final PortfolioQueryService service = new PortfolioQueryService(repository, deposits);
 
     private static PortfolioPosition position(String source, String network, String asset,
                                               String amount, String priceUsd, boolean stale) {
@@ -307,5 +309,106 @@ class PortfolioQueryServiceTest {
                 .singleElement()
                 .satisfies(point -> assertThat(point.value())
                         .isEqualByComparingTo(stored.orElseThrow().totalUsd()));
+    }
+
+    // --- invested: wplacony kapital ------------------------------------------------------------
+
+    private void deposit(FiatCurrency currency, String amount) {
+        deposits.save(currency, new BigDecimal(amount), NOW);
+    }
+
+    private InvestedDto invested(FiatCurrency currency) {
+        return service.summary(currency).orElseThrow().invested();
+    }
+
+    @Test
+    void investedIsNullWhenNothingWasDeposited() {
+        storeTotals(NOW, "10000", "37000");
+
+        assertThat(invested(FiatCurrency.USD)).isNull();
+        assertThat(invested(FiatCurrency.PLN)).isNull();
+    }
+
+    @Test
+    void investedIsNullWhenEveryStoredTotalIsZero() {
+        storeTotals(NOW, "10000", "37000");
+        deposit(FiatCurrency.PLN, "0");
+        deposit(FiatCurrency.USD, "0");
+
+        assertThat(invested(FiatCurrency.PLN)).isNull();
+    }
+
+    @Test
+    void depositsInTheRequestedCurrencyAreTakenAsTheyAre() {
+        storeTotals(NOW, "10000", "37000");
+        deposit(FiatCurrency.PLN, "30000");
+
+        InvestedDto pln = invested(FiatCurrency.PLN);
+
+        assertThat(pln.value().toPlainString()).isEqualTo("30000.00");
+        assertThat(pln.pnl().abs().toPlainString()).isEqualTo("7000.00");
+        assertThat(pln.pnl().pct().toPlainString()).isEqualTo("23.3333");
+    }
+
+    @Test
+    void depositsInTheOtherCurrencyAreConvertedAtTheSnapshotsOwnRate() {
+        storeTotals(NOW, "10000", "37000");   // 3.70 PLN za dolara
+        deposit(FiatCurrency.PLN, "30000");
+
+        InvestedDto usd = invested(FiatCurrency.USD);
+
+        // 30000 / 3.7 = 8108.108108...
+        assertThat(usd.value().toPlainString()).isEqualTo("8108.11");
+        assertThat(usd.pnl().abs().toPlainString()).isEqualTo("1891.89");
+        assertThat(usd.pnl().pct().toPlainString()).isEqualTo("23.3333");
+    }
+
+    @Test
+    void mixedDepositsGiveTheSamePercentageInBothCurrencies() {
+        storeTotals(NOW, "10000", "37000");
+        deposit(FiatCurrency.PLN, "18500");   // = 5000 USD
+        deposit(FiatCurrency.USD, "2000");    // = 7400 PLN
+
+        InvestedDto usd = invested(FiatCurrency.USD);
+        InvestedDto pln = invested(FiatCurrency.PLN);
+
+        assertThat(usd.value().toPlainString()).isEqualTo("7000.00");
+        assertThat(usd.pnl().abs().toPlainString()).isEqualTo("3000.00");
+        assertThat(pln.value().toPlainString()).isEqualTo("25900.00");
+        assertThat(pln.pnl().abs().toPlainString()).isEqualTo("11100.00");
+        // jeden kurs dla obu stron, wiec wynik procentowy nie zalezy od waluty widoku
+        assertThat(usd.pnl().pct()).isEqualByComparingTo(pln.pnl().pct())
+                .isEqualByComparingTo("42.8571");
+    }
+
+    @Test
+    void aLossComesOutNegative() {
+        storeTotals(NOW, "10000", "37000");
+        deposit(FiatCurrency.USD, "12500");
+
+        InvestedDto usd = invested(FiatCurrency.USD);
+
+        assertThat(usd.pnl().abs().toPlainString()).isEqualTo("-2500.00");
+        assertThat(usd.pnl().pct().toPlainString()).isEqualTo("-20.0000");
+    }
+
+    @Test
+    void investedUsesTheNewestSnapshotNotAnOlderOne() {
+        storeTotals(NOW.minusSeconds(3600), "8000", "29600");
+        storeTotals(NOW, "10000", "37000");
+        deposit(FiatCurrency.USD, "5000");
+
+        assertThat(invested(FiatCurrency.USD).pnl().abs().toPlainString()).isEqualTo("5000.00");
+    }
+
+    @Test
+    void aDepositInTheOtherCurrencyCannotBeConvertedAgainstAnEmptySnapshot() {
+        storeTotals(NOW, "0", "0");
+        deposit(FiatCurrency.PLN, "30000");
+
+        // brak kursu: lepiej nic niz liczba policzona na zgadywanym przeliczniku
+        assertThat(invested(FiatCurrency.USD)).isNull();
+        // w walucie wplaty liczy sie normalnie: wszystko stracone
+        assertThat(invested(FiatCurrency.PLN).pnl().pct().toPlainString()).isEqualTo("-100.0000");
     }
 }

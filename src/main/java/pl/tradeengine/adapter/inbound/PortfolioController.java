@@ -20,11 +20,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import pl.tradeengine.application.dto.portfolio.ApiErrorResponse;
+import pl.tradeengine.application.dto.portfolio.DepositResponse;
+import pl.tradeengine.application.dto.portfolio.UpdateDepositRequest;
 import pl.tradeengine.application.dto.portfolio.PortfolioHistoryResponse;
 import pl.tradeengine.application.dto.portfolio.ManualHoldingResponse;
 import pl.tradeengine.application.dto.portfolio.PortfolioSummaryResponse;
 import pl.tradeengine.application.dto.portfolio.UpdateManualHoldingRequest;
 import pl.tradeengine.application.dto.portfolio.SnapshotCreatedResponse;
+import pl.tradeengine.application.service.portfolio.DepositService;
 import pl.tradeengine.application.service.portfolio.ManualHoldingService;
 import pl.tradeengine.application.service.portfolio.PortfolioQueryService;
 import pl.tradeengine.application.service.portfolio.PortfolioSnapshotService;
@@ -53,13 +56,16 @@ public class PortfolioController {
     private final PortfolioQueryService queryService;
     private final PortfolioSnapshotService snapshotService;
     private final ManualHoldingService manualHoldings;
+    private final DepositService deposits;
 
     public PortfolioController(PortfolioQueryService queryService,
                                PortfolioSnapshotService snapshotService,
-                               ManualHoldingService manualHoldings) {
+                               ManualHoldingService manualHoldings,
+                               DepositService deposits) {
         this.queryService = queryService;
         this.snapshotService = snapshotService;
         this.manualHoldings = manualHoldings;
+        this.deposits = deposits;
     }
 
     @Operation(summary = "Stan portfela z ostatniego snapshotu")
@@ -148,6 +154,54 @@ public class PortfolioController {
                 .orElseThrow(() -> new NotFoundException("unknown_key",
                         "Nie ma ręcznej pozycji o key '" + key + "'. Dostępne: "
                                 + manualHoldings.list().stream().map(ManualHolding::key).toList()));
+    }
+
+    @Operation(summary = "Sumy wpłat netto, po jednej na walutę",
+            description = "Zawsze obie waluty; nieustawiona ma amount 0 i updatedAt null.")
+    @GetMapping("/deposits")
+    public List<DepositResponse> deposits() {
+        return deposits.list().stream().map(DepositResponse::from).toList();
+    }
+
+    @Operation(summary = "Ustawienie sumy wpłat netto w jednej walucie",
+            description = "Podaje się całą sumę, nie przyrost: wpłata ją podnosi, wypłata obniża. "
+                    + "W przeciwieństwie do pozycji ręcznych zmiana jest widoczna w summary "
+                    + "od razu — wpłaty nie przechodzą przez snapshot.")
+    @ApiResponse(responseCode = "200", description = "Suma zapisana")
+    @ApiResponse(responseCode = "400", description = "Kwota ujemna, nieliczbowa, brakująca "
+            + "albo z więcej niż dwoma miejscami po przecinku",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = ApiErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Nieznana waluta",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = ApiErrorResponse.class)))
+    @PutMapping("/deposits/{currency}")
+    public DepositResponse updateDeposit(
+            @PathVariable String currency,
+            @RequestBody(required = false) UpdateDepositRequest request) {
+
+        FiatCurrency parsed = Arrays.stream(FiatCurrency.values())
+                .filter(value -> value.name().equals(currency))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("unknown_currency",
+                        "Nieznana waluta '" + currency + "'. Dostępne: "
+                                + Arrays.toString(FiatCurrency.values())));
+
+        BigDecimal amount = request == null ? null : request.amount();
+        if (amount == null) {
+            throw new BadRequestException("missing_amount", "Pole amount jest wymagane");
+        }
+        if (amount.signum() < 0) {
+            throw new BadRequestException("invalid_amount",
+                    "Suma wpłat nie może być ujemna, a jest " + amount.toPlainString());
+        }
+        if (amount.stripTrailingZeros().scale() > 2) {
+            throw new BadRequestException("invalid_amount",
+                    "Suma wpłat ma najwyżej dwa miejsca po przecinku, a jest "
+                            + amount.toPlainString());
+        }
+
+        return DepositResponse.from(deposits.update(parsed, amount));
     }
 
     @ExceptionHandler(NotFoundException.class)
