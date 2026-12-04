@@ -323,6 +323,17 @@ Renaming a label resets the carry-forward history for that source: stored positi
 name in the `source` column, so until the first successful snapshot there is nothing to carry
 forward from. It heals itself after one cycle.
 
+**Since 2026-12-04 the donut splits by asset, not by source.** The dashboard sums `positions[]` by
+`asset` (BTC from `Trezor` and `Hyperliquid` is one slice, TAO from `TAO staking` and `Coinbase`
+another); the donut shows no source labels — the positions table does. That works only because every source
+names an asset by what it really is (`UBTC` → `BTC`, `UETH` → `ETH` in `spot-tokens`) — keep it
+that way, or a wrapped token becomes a slice of its own. `USD` (Hyperliquid perps equity) is
+folded into the `USDC` slice — the owner's call: idle and on-perps dollars are one slice — while
+the positions table keeps it as its own row. Labels still decide `summary.sources[]` and the source column of the
+positions table. Colors are bound to asset symbols now (`palette.ts` in the dashboard), so a new
+**asset** that reaches the top five is what needs a palette entry; the source-count discussion
+below is history.
+
 **When adding a source, warn the dashboard repository — but the reason is not what used to stand
 here.** The first version of this note claimed the donut palette only works for three sources and
 that a fourth requires changing the color values. **Both statements are false**, and it is worth
