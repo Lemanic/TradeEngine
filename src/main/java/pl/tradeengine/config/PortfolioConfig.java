@@ -14,9 +14,11 @@ import pl.tradeengine.adapter.outbound.coinbase.CoinbaseJwt;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidClient;
 import pl.tradeengine.adapter.outbound.near.NearClient;
 import pl.tradeengine.adapter.outbound.evm.EvmBalanceClient;
+import pl.tradeengine.application.service.portfolio.DepositService;
 import pl.tradeengine.application.service.portfolio.ManualHoldingService;
 import pl.tradeengine.application.service.portfolio.PortfolioQueryService;
 import pl.tradeengine.application.service.portfolio.PortfolioSnapshotService;
+import pl.tradeengine.domain.port.portfolio.DepositRepository;
 import pl.tradeengine.domain.port.portfolio.ManualHoldingRepository;
 import pl.tradeengine.domain.port.portfolio.PortfolioSnapshotRepository;
 import pl.tradeengine.domain.port.portfolio.PriceProvider;
@@ -164,8 +166,14 @@ public class PortfolioConfig {
     }
 
     @Bean
-    public PortfolioQueryService portfolioQueryService(PortfolioSnapshotRepository repository) {
-        return new PortfolioQueryService(repository);
+    public PortfolioQueryService portfolioQueryService(PortfolioSnapshotRepository repository,
+                                                       DepositRepository deposits) {
+        return new PortfolioQueryService(repository, deposits);
+    }
+
+    @Bean
+    public DepositService depositService(DepositRepository repository, Clock clock) {
+        return new DepositService(repository, clock);
     }
 
     private static ClientHttpRequestFactory requestFactory(Duration connectTimeout, Duration readTimeout) {

@@ -9,6 +9,8 @@ jawna flaga — `?state=` albo `VITE_MOCK=1`, nigdy fallback po błędzie.
 
 Sekcja [Ręczne pozycje](#ręczne-pozycje) jest już zaimplementowana po stronie backendu
 (`GET` i `PUT /api/portfolio/manual-holdings`); UI jej jeszcze nie pokazuje.
+Tak samo [Wpłaty](#wpłaty) (`GET` i `PUT /api/portfolio/deposits`) — UI pokazuje z nich
+tylko wynik, `summary.invested`, a sumy wpisuje się curlem.
 
 Ustalenia i ich konsekwencje dla kodu zbiera sekcja [Decyzje](#decyzje).
 
@@ -74,6 +76,10 @@ GET /api/portfolio/summary?currency=USD
   "ath": {
     "value": 52213.54,
     "at": "2026-05-07T05:00:00Z"
+  },
+  "invested": {
+    "value": 40000.00,
+    "pnl": { "abs": 7899.88, "pct": 19.7497 }
   },
   "sources": [
     { "name": "Rabby", "value": 20198.58, "pct": 42.1683 },
@@ -172,6 +178,10 @@ GET /api/portfolio/summary?currency=USD
 | `ath`                 | object \| null     | —                 | **tak** | Historyczne maksimum **w walucie zapytania**. `null`, gdy brak danych historycznych.           |
 | `ath.value`           | number             | waluta            | nie     | Wartość szczytu. Nie powinna być mniejsza niż `total`.                                         |
 | `ath.at`              | string             | ISO-8601 UTC      | nie     | Moment szczytu. Dla USD i PLN może wypaść w **różnych dniach**.                                |
+| `invested`            | object \| null     | —                 | **tak** | Wpłacony kapitał i wynik względem niego — patrz [Wpłaty](#wpłaty). `null`, gdy nie wpisano wpłat. |
+| `invested.value`      | number             | waluta            | nie     | Wpłaty netto, przeliczone na walutę zapytania. Zawsze `> 0`, gdy obiekt istnieje.              |
+| `invested.pnl.abs`    | number             | waluta            | nie     | `total − value`, liczone przed zaokrągleniem — może różnić się o grosz od różnicy pól JSON-a.  |
+| `invested.pnl.pct`    | number             | punkty procentowe | nie     | Wynik względem `value`. **Ten sam w USD i PLN** — obie strony przelicza jeden kurs.            |
 | `sources[]`           | array              | —                 | nie     | Podział na źródła. Może być pustą tablicą. Kolejność dowolna — UI sortuje sam.                 |
 | `sources[].name`      | string             | —                 | nie     | Nazwa źródła. **Stabilny identyfikator** — UI przypisuje kolor na stałe do nazwy.              |
 | `sources[].value`     | number             | waluta            | nie     | Suma wartości pozycji tego źródła.                                                             |
@@ -399,6 +409,61 @@ w konfiguracji i wróci, gdy ilość znowu urośnie.
 
 ---
 
+## Wpłaty
+
+Ile pieniędzy wpłacono do portfela, żeby `summary.invested` mógł powiedzieć, ile
+jesteśmy na plusie albo na minusie. **Jedna suma netto na walutę** — wpłaty
+przychodzą i w PLN, i w USD — a nie rejestr pojedynczych wpłat z datami. Wpłata
+to podniesienie sumy, wypłata jej obniżenie; `PUT` przyjmuje zawsze całą sumę,
+nie przyrost.
+
+`summary.invested.value` to suma w walucie zapytania plus suma w drugiej walucie
+przeliczona **kursem z tego samego snapshotu** (`total_pln / total_usd`). To kurs
+bieżący, nie z dnia wpłaty — przy jednej sumie nie ma dnia, dla którego można by
+go odczytać. Skutek: część wyniku w widoku jednej waluty jest efektem kursowym
+wpłat z drugiej. W zamian wynik procentowy jest identyczny w USD i PLN.
+
+`invested` jest `null`, gdy obie sumy są zerowe albo nieustawione, i gdy wpłat
+w drugiej walucie nie ma czym przeliczyć (snapshot wart zero) — lepiej brak liczby
+niż liczba na zgadywanym kursie.
+
+W przeciwieństwie do ręcznych pozycji zmiana jest widoczna w `summary`
+**natychmiast** — wpłaty nie przechodzą przez snapshot, `invested` liczy się przy
+odczycie.
+
+Przez to, że suma nie ma dat, `change.h24` / `.d7` / `.d30` nadal **zawierają**
+wpłaty: wpłata 5000 zł wygląda w nich jak zysk 5000 zł.
+
+### GET /api/portfolio/deposits
+
+Zawsze obie waluty, w stałej kolejności. Waluta nigdy nieustawiona ma `amount: 0`
+i `updatedAt: null`.
+
+```json
+[
+  { "currency": "USD", "amount": 2000, "updatedAt": "2026-12-01T10:00:00Z" },
+  { "currency": "PLN", "amount": 30000, "updatedAt": "2026-12-04T09:15:00Z" }
+]
+```
+
+### PUT /api/portfolio/deposits/{currency}
+
+```bash
+curl -X PUT http://localhost:8081/api/portfolio/deposits/PLN \
+  -H 'Content-Type: application/json' \
+  -d '{"amount": 30000}'
+```
+
+**200 OK** — zapisany obiekt w kształcie elementu listy.
+
+| Kod               | Kiedy                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| `200 OK`          | Suma zapisana. `0` jest poprawne.                                                                    |
+| `400 Bad Request` | `amount` ujemne, nieliczbowe, brakujące albo z więcej niż dwoma miejscami po przecinku (`10.005`).    |
+| `404 Not Found`   | `currency` inna niż `USD` / `PLN` (`unknown_currency`).                                              |
+
+---
+
 ## Spójność między endpointami
 
 Przy tej samej walucie i tym samym snapshocie:
@@ -416,7 +481,7 @@ na nią test (`fixtures.test.ts`).
 | Kod               | Kiedy                                                                                    | Ciało                                  |
 | ----------------- | ---------------------------------------------------------------------------------------- | -------------------------------------- |
 | `400 Bad Request` | Nieznana wartość `range` albo `currency`, brak wymaganego `range`, niepoprawne `amount`. | Dowolne — UI nie parsuje treści błędu. |
-| `404 Not Found`   | Nieznany `key` ręcznej pozycji.                                                          | Jw.                                    |
+| `404 Not Found`   | Nieznany `key` ręcznej pozycji, nieznana waluta wpłat.                                   | Jw.                                    |
 | `5xx`             | Awaria backendu, niedostępne źródło wyceny, błąd bazy.                                   | Jw.                                    |
 
 UI traktuje każdą odpowiedź inną niż `2xx` tak samo: pokazuje komunikat błędu
@@ -439,6 +504,7 @@ z przyciskiem „Spróbuj ponownie”.
 | Udziały źródeł i pozycji                                   | `sources[].pct`, `positions[].pct`      |
 | Zmiana 24 h / 7 d / 30 d (kwota i procent)                 | `summary.change.h24` / `.d7` / `.d30`   |
 | Historyczne maksimum i jego data, osobno dla każdej waluty | `summary.ath`                           |
+| Wpłacony kapitał i wynik względem niego                    | `summary.invested`                      |
 | Kompletność snapshotu                                      | `summary.complete`, `points[].complete` |
 | Nieaktualność wyceny pozycji                               | `positions[].stale`                     |
 | Przeliczenie walutowe                                      | wszystkie kwoty, zależnie od `currency` |

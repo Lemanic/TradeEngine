@@ -323,6 +323,17 @@ Renaming a label resets the carry-forward history for that source: stored positi
 name in the `source` column, so until the first successful snapshot there is nothing to carry
 forward from. It heals itself after one cycle.
 
+**Since 2026-12-04 the donut splits by asset, not by source.** The dashboard sums `positions[]` by
+`asset` (BTC from `Trezor` and `Hyperliquid` is one slice, TAO from `TAO staking` and `Coinbase`
+another); the donut shows no source labels — the positions table does. That works only because every source
+names an asset by what it really is (`UBTC` → `BTC`, `UETH` → `ETH` in `spot-tokens`) — keep it
+that way, or a wrapped token becomes a slice of its own. `USD` (Hyperliquid perps equity) is
+folded into the `USDC` slice — the owner's call: idle and on-perps dollars are one slice — while
+the positions table keeps it as its own row. Labels still decide `summary.sources[]` and the source column of the
+positions table. Colors are bound to asset symbols now (`palette.ts` in the dashboard), so a new
+**asset** that reaches the top five is what needs a palette entry; the source-count discussion
+below is history.
+
 **When adding a source, warn the dashboard repository — but the reason is not what used to stand
 here.** The first version of this note claimed the donut palette only works for three sources and
 that a fourth requires changing the color values. **Both statements are false**, and it is worth
@@ -537,6 +548,28 @@ manual BCH entry and an xpub source under the same label would silently add up.
 `HoldingsSourceRegistry` warns about this at startup (`TWO SOURCES COVER '…'`), but the warning
 does not replace the decision: when enabling the xpub read, zero out
 `PORTFOLIO_TREZOR_BCH_AMOUNT`.
+
+#### Deposits (result against invested capital)
+
+`summary.invested` — how much was paid in and how far the portfolio is above or below it — comes
+from `portfolio_deposit`: **one running net total per currency**, not a ledger. The owner pays in
+both PLN and USD and chose a single sum per currency over dated entries, so each is set with
+`PUT /api/portfolio/deposits/{currency}` (the whole total; a withdrawal lowers it).
+
+- **The other currency is converted with the rate implied by the summary's own snapshot**
+  (`total_pln / total_usd`), i.e. today's rate, not the one on the day of the deposit — a single
+  sum has no date to look one up for. In exchange the percentage is identical in USD and PLN.
+- **Computed on read** in `PortfolioQueryService`, so a `PUT` shows up in `summary` at once —
+  unlike manual holdings, which wait for the next snapshot.
+- `null` when both totals are zero/unset, or when a deposit in the other currency would have to be
+  converted against a snapshot worth zero — no number beats one on a guessed rate.
+- Because the totals carry no dates, `change.h24/d7/d30` still **include** deposits; a deposit looks
+  like a gain there. Netting flows out of those would need dated entries — a deliberate non-goal.
+- In production the `tradeengine-staking` service token needs a **Service Auth policy on the
+  host-wide `portfolio` application** to reach `/deposits` (and `/summary`, which `staking list`
+  reads); otherwise `scripts/staking` gets a `302`. **Do not add `/summary` to the path-scoped
+  application instead**: the dashboard fetches it with the host-wide cookie and would get a `302`
+  — the trap described in [Two Access applications](#two-access-applications-two-sessions).
 
 #### Coinbase
 
@@ -781,15 +814,15 @@ Prod runs with `ddl-auto: validate`, so the tables have to exist **before** star
 psql -h localhost -U <user> -d postgres -f sql/portfolio_schema.sql
 ```
 
-The script creates **four** tables: `portfolio_snapshot`, `portfolio_position`,
-`manual_holding` and `hyperliquid_fill`. It agrees with the entities on columns, types and scales
+The script creates **five** tables: `portfolio_snapshot`, `portfolio_position`,
+`manual_holding`, `hyperliquid_fill` and `portfolio_deposit`. It agrees with the entities on columns, types and scales
 (verified by exporting Hibernate's DDL with the Postgres dialect). Dev (H2, `create`) builds them
 from the entities itself.
 
-`manual_holding` and `hyperliquid_fill` arrived later than the first two, so on a machine that came
+`manual_holding`, `hyperliquid_fill` and `portfolio_deposit` arrived later than the first two, so on a machine that came
 up before them, `validate` will fail the startup — the script has to be run again (`CREATE TABLE`
 for existing tables will raise an error, in which case run just the missing `CREATE TABLE` from the
-end of the file).
+end of the file). For `portfolio_deposit` there is a standalone `sql/portfolio_deposit_schema.sql`.
 
 `hyperliquid_fill` is not a trade history: it holds no price and no amount, only the knowledge that
 a fill was already handled. Losing it costs nothing worse than one bootstrap message — see
@@ -812,6 +845,8 @@ than in USD and cannot be derived by conversion.
 | `GET /api/portfolio/history?range=24H\|7D\|30D\|90D\|1Y\|ALL&currency=…` | `200` with an empty array when there is no data — not `204`. `400` for a missing/unknown `range`. |
 | `POST /api/portfolio/snapshots` | Operator-facing, outside the UI contract: returns the snapshot as stored, in both currencies and at full precision. `503` when nothing was stored. |
 | `GET /api/portfolio/manual-holdings` | Registry of manual positions: no values and no prices. Ordered as in the configuration. |
+| `GET /api/portfolio/deposits` | Net deposits, one total per currency; both always listed, an unset one as `0` / `updatedAt: null`. |
+| `PUT /api/portfolio/deposits/{USD\|PLN}` | Sets the **whole** total, not an increment. `400` → `missing_amount`, `invalid_amount` (negative or more than 2 decimals), `invalid_body`. `404` → `unknown_currency`. |
 | `PUT /api/portfolio/manual-holdings/{key}` | Changes **the amount only**. `400` → `missing_amount`, `invalid_amount` (negative), `invalid_body` (text, `NaN`). `404` → `unknown_key`, with the list of available keys in `message`. |
 
 The lower bound of the history window is **exclusive**, the upper one inclusive — otherwise a
@@ -875,9 +910,9 @@ why a *default-deny* rule for this host sits in Cloudflare WAF:
 → Block. It also closes `/portfolio*`, `/v3/api-docs`, `/api/signals/*` and whatever comes later.
 Access on the other host does not take care of this — policies work per host.
 
-Before the first startup on prod: the WAF rule, then `sql/portfolio_schema.sql` (**four** tables —
-if the database came up earlier, run just the `CREATE TABLE` that is missing, `manual_holding` or
-`hyperliquid_fill`),
+Before the first startup on prod: the WAF rule, then `sql/portfolio_schema.sql` (**five** tables —
+if the database came up earlier, run just the `CREATE TABLE` that is missing, `manual_holding`,
+`hyperliquid_fill` or `portfolio_deposit`),
 then `config/application-prod.yml` **in the process's working directory** (`./config/` is resolved
 against the cwd, not against the jar), then the dashboard build in the directory
 `PORTFOLIO_UI_DIR` points at.
