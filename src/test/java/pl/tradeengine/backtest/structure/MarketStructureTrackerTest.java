@@ -249,4 +249,90 @@ class MarketStructureTrackerTest {
         });
         assertThat(tracker.protectedLevel()).isEqualTo(90);
     }
+
+    /**
+     * {@link #downLegTo85()} (gaps [96, 100] and [90, 92]), a pullback to 89.5 that misses both, a move
+     * down from it to 86.5 leaving a gap [87.4, 87.5], and a touch of that gap at 87.6.
+     */
+    private List<StructureEvent> pullbackLeavesItsOwnGapAndTouchesIt(MarketStructureTracker t) {
+        List<StructureEvent> events = new java.util.ArrayList<>();
+        for (double[] c : new double[][]{
+                {108, 110, 100, 101}, {101, 101, 92, 93}, {93, 96, 88, 89}, {89, 90, 85, 86},  // leg low 85
+                {86, 89.5, 86, 89},                                         // pullback high 89.5, no gap touched
+                {89, 89, 87.5, 88}, {88, 88.2, 87, 87.2}, {87.2, 87.4, 86.5, 86.6},  // down to 86.5, gap [87.4, 87.5]
+                {86.6, 87.6, 86.7, 87.3}}) {                               // touches the gap
+            events = t.onCandle(candle(Timeframe.H4, at(bar++), c[0], c[1], c[2], c[3]));
+        }
+        return events;
+    }
+
+    private List<StructureEvent> on(MarketStructureTracker t, double open, double high, double low, double close) {
+        return t.onCandle(candle(Timeframe.H4, at(bar++), open, high, low, close));
+    }
+
+    @Test
+    void innerLegVariant_gapLeftByAMoveDownFromThePullbackHigh_protectsThePullbackFromThatGap() {
+        MarketStructureTracker inner = new MarketStructureTracker(false, true);
+        assertThat(pullbackLeavesItsOwnGapAndTouchesIt(inner)).extracting(StructureEvent::type)
+                .containsExactly(StructureEventType.FVG_TOUCH);
+        on(inner, 87.3, 88.8, 87.1, 88.5);   // the pullback from the gap tops at 88.8
+        assertThat(on(inner, 88.5, 88.6, 86.3, 86.8)).isEmpty();   // the inner low 86.5 is no level: L is still 85
+
+        List<StructureEvent> events = on(inner, 86.8, 86.9, 84.5, 84.8);
+
+        assertThat(events).singleElement().satisfies(e -> {
+            assertThat(e.type()).isEqualTo(StructureEventType.BOS);
+            assertThat(e.level()).isEqualTo(85);
+            assertThat(e.levelTime()).isEqualTo(at(3));
+        });
+        assertThat(inner.protectedLevel()).isEqualTo(88.8);
+        assertThat(inner.trend()).contains(Trend.DOWN);
+    }
+
+    @Test
+    void innerLegVariant_wickToTheLegLow_isASweep_andProtectsThePullbackFromThatGap() {
+        MarketStructureTracker inner = new MarketStructureTracker(false, true);
+        pullbackLeavesItsOwnGapAndTouchesIt(inner);
+        on(inner, 87.3, 88.8, 87.1, 88.5);
+
+        assertThat(on(inner, 88.5, 88.6, 84.5, 85.5)).singleElement().satisfies(e -> {
+            assertThat(e.type()).isEqualTo(StructureEventType.SWEEP);
+            assertThat(e.level()).isEqualTo(85);
+        });
+        assertThat(inner.protectedLevel()).isEqualTo(88.8);
+    }
+
+    @Test
+    void baseVariant_sameGap_armsTheOldLeg_andProtectsTheWholePullbackHigh() {
+        pullbackLeavesItsOwnGapAndTouchesIt(tracker);
+        on(tracker, 87.3, 88.8, 87.1, 88.5);
+
+        assertThat(on(tracker, 88.5, 88.6, 86.3, 86.8)).isEmpty();   // 86.5 is no level in base
+        assertThat(tracker.protectedLevel()).isEqualTo(110);
+
+        assertThat(on(tracker, 86.8, 86.9, 84.5, 84.8)).singleElement().satisfies(e -> {
+            assertThat(e.type()).isEqualTo(StructureEventType.BOS);
+            assertThat(e.level()).isEqualTo(85);
+        });
+        assertThat(tracker.protectedLevel()).isEqualTo(89.5);
+    }
+
+    @Test
+    void innerLegVariant_gapOfTheLegItself_behavesLikeBase() {
+        MarketStructureTracker inner = new MarketStructureTracker(false, true);
+        // downLegAndPullbackIntoFvg(): the touched gap [87, 88] formed before the pullback high
+        on(inner, 108, 110, 100, 101);
+        on(inner, 101, 101, 92, 93);
+        on(inner, 93, 96, 88, 89);
+        on(inner, 89, 90, 85, 86);
+        on(inner, 86, 87, 84, 85);
+        assertThat(on(inner, 85, 91, 86.5, 90)).extracting(StructureEvent::type)
+                .containsExactly(StructureEventType.FVG_TOUCH);
+
+        assertThat(on(inner, 90, 90, 83.5, 86)).singleElement().satisfies(e -> {
+            assertThat(e.type()).isEqualTo(StructureEventType.SWEEP);
+            assertThat(e.level()).isEqualTo(84);
+        });
+        assertThat(inner.protectedLevel()).isEqualTo(91);
+    }
 }

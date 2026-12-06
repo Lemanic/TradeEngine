@@ -35,6 +35,14 @@ import java.util.Optional;
  * clears H, that is an MSS too — the pullback's low becomes the protected low. A wick above H without a
  * close only moves H up, as with the protected high. A new low below L cancels the counter-leg.
  *
+ * <p>With {@code innerLeg} — <b>the main variant</b>, the default of {@code MarketStructureBacktest} — the
+ * FVG that arms the leg decides which pullback counts. If it was left by a
+ * move down from H — after the leg's low, inside the pullback — H restarts at the bar that touched it, so
+ * the next break of L puts the protected high on the high of the pullback from that gap, not on the old H.
+ * L itself stays. Example (BTC M15, 2026-12-05, Warsaw time): leg to 41 947 at 00:00, pullback to 46 015 at
+ * 00:30 without reaching the leg's gaps, then a move down to 43 040 leaving a gap at 02:45, touched at 03:00.
+ * Both variants sweep 41 947 at 13:30; base protects 46 015, innerLeg the pullback top after 03:00, 45 343.
+ *
  * <p>The uptrend is the same on mirrored prices, so state is held in <i>trend space</i>: real prices in
  * a downtrend, negated in an uptrend, where a high becomes a low and a bullish FVG a bearish one (as in
  * {@code PriceMirror}). An MSS negates the stored prices; events are reported in real prices.
@@ -45,6 +53,7 @@ import java.util.Optional;
 public class MarketStructureTracker {
 
     private final boolean counterLegMss;
+    private final boolean innerLeg;
     private final FvgDetector detector = new FvgDetector();
     private final List<Zone> withTrend = new ArrayList<>();
     private final List<Zone> counterTrend = new ArrayList<>();
@@ -75,7 +84,18 @@ public class MarketStructureTracker {
 
     /** @param counterLegMss also flip the trend when a counter-leg completes its own FVG pullback and breaks out */
     public MarketStructureTracker(boolean counterLegMss) {
+        this(counterLegMss, false);
+    }
+
+    /**
+     * @param counterLegMss also flip the trend when a counter-leg completes its own FVG pullback and breaks out
+     * @param innerLeg      when the FVG that arms the leg was left by a move down from H — not by the leg
+     *                      itself — the pullback is counted from the touch, so the next break of L protects
+     *                      that pullback's high rather than H. Without it H becomes the protected high.
+     */
+    public MarketStructureTracker(boolean counterLegMss, boolean innerLeg) {
         this.counterLegMss = counterLegMss;
+        this.innerLeg = innerLeg;
     }
 
     /** A gap in trend space; {@code start} is the open of its first candle, where the move that left it began. */
@@ -163,6 +183,9 @@ public class MarketStructureTracker {
             if (!armed) {
                 armed = true;
                 events.add(event(StructureEventType.FVG_TOUCH, t, touched.get().lower(), touched.get().start(), touched.get()));
+                if (innerLeg && pullbackHighTime != null && !touched.get().start().isBefore(pullbackHighTime)) {
+                    restartPullbackAtInnerLeg(high, t);
+                }
             }
         }
         // An opposite gap the pullback already traded back into cannot be the next trend's first leg.
@@ -225,6 +248,19 @@ public class MarketStructureTracker {
         sign = -sign;
         events.add(new StructureEvent(mss.type(), mss.time(), currentTrend(), mss.level(), mss.levelTime(), null));
         startLeg(newLegLow, newLegLowTime);
+    }
+
+    /**
+     * The touched gap was left by a move down from H, so the pullback that counts is the one from that move's
+     * low: H restarts at the touching bar and only rises from there. L stays — breaking it is still what
+     * shifts the structure. The counter-leg ran up to the old H, so its armed pullback no longer applies.
+     */
+    private void restartPullbackAtInnerLeg(double high, ZonedDateTime t) {
+        pullbackHigh = high;
+        pullbackHighTime = t;
+        counterPullbackLow = Double.POSITIVE_INFINITY;
+        counterPullbackLowTime = null;
+        counterArmed = false;
     }
 
     private void startLeg(double low, ZonedDateTime t) {
