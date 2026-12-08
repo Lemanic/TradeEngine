@@ -195,6 +195,43 @@ class CandleCollectionRunnerTest {
     }
 
     @Test
+    void everyUpdateReachesTheLiveListener_beforeItIsKnownToBeClosed() {
+        List<Candle> live = new ArrayList<>();
+        runner = new CandleCollectionRunner(service, new CandleStreamTracker(GRACE), stream, List.of(BTC, ETH), worker,
+                clock, Duration.ofSeconds(1), Duration.ofHours(6), GRACE, live::add);
+        runner.start();
+        stream.listener.onConnected();
+        Instant open = Instant.parse("2026-11-28T13:45:00Z");
+        clock.set(open.plus(M5).minusSeconds(1));
+        tradeUntilNow();
+
+        Candle update = streamBtc(open);
+
+        assertThat(live).containsExactly(update);
+        assertThat(service.lastM5(BTC)).as("jeszcze trwa").contains(open.minus(M5));
+    }
+
+    @Test
+    void aFailingLiveListenerDoesNotStopTheCandleFromClosing() {
+        runner = new CandleCollectionRunner(service, new CandleStreamTracker(GRACE), stream, List.of(BTC, ETH), worker,
+                clock, Duration.ofSeconds(1), Duration.ofHours(6), GRACE, update -> {
+                    throw new IllegalStateException("alerty cenowe padly");
+                });
+        runner.start();
+        stream.listener.onConnected();
+        Instant open = Instant.parse("2026-11-28T13:45:00Z");
+        clock.set(open.plus(M5).plusSeconds(1));
+        tradeUntilNow();
+        streamBtc(open);
+        clock.set(open.plus(M5.multipliedBy(2)).plusSeconds(1));
+        tradeUntilNow();
+
+        streamBtc(open.plus(M5));
+
+        assertThat(service.lastM5(BTC)).contains(open);
+    }
+
+    @Test
     void afterADisconnectTheStaleCandleIsDropped_andTheGapIsFetchedOnceReconnected() {
         runner.start();
         stream.listener.onConnected();

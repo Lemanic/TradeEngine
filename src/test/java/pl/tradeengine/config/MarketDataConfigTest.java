@@ -13,7 +13,9 @@ import pl.tradeengine.application.service.candle.CandleCollectionService;
 import pl.tradeengine.domain.model.candle.Market;
 import pl.tradeengine.application.service.SignalSources;
 import pl.tradeengine.application.service.candle.CompositeClosedCandleListener;
+import pl.tradeengine.application.service.candle.CandleSignalService;
 import pl.tradeengine.application.service.candle.ShadowDivergenceService;
+import pl.tradeengine.application.service.pricealert.PriceAlertService;
 import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.port.DivergenceRepository;
 import pl.tradeengine.domain.port.candle.CandleRepository;
@@ -71,8 +73,8 @@ class MarketDataConfigTest {
         private ApplicationContext context;
 
         @Test
-        void computesDivergencesFromTheCandles() {
-            assertThat(context.getBean(ClosedCandleListener.class)).isInstanceOf(ShadowDivergenceService.class);
+        void computesDivergencesFromTheCandles_andWatchesPriceAlerts() {
+            assertThat(kinds(context)).containsExactly(ShadowDivergenceService.class, PriceAlertService.class);
         }
 
         @Test
@@ -95,8 +97,10 @@ class MarketDataConfigTest {
         private ApplicationContext context;
 
         @Test
-        void collectsCandlesWithoutComputingAnything() {
-            assertThat(context.getBean(ClosedCandleListener.class)).isSameAs(ClosedCandleListener.NONE);
+        void computesNoSignals_onlyWatchesPriceAlerts() {
+            ClosedCandleListener listener = context.getBean(ClosedCandleListener.class);
+
+            assertThat(listener).isSameAs(context.getBean(PriceAlertService.class).closedCandles());
         }
     }
 
@@ -111,9 +115,8 @@ class MarketDataConfigTest {
 
         @Test
         void bothDivergencesAndTheOtherSignalsAreComputedFromTheCandles() {
-            ClosedCandleListener listener = context.getBean(ClosedCandleListener.class);
-
-            assertThat(listener).isInstanceOf(CompositeClosedCandleListener.class);
+            assertThat(kinds(context))
+                    .containsExactly(ShadowDivergenceService.class, CandleSignalService.class, PriceAlertService.class);
             assertThat(context.getBean(SignalSources.class).momentumPriceFvg()).isEqualTo(SignalSource.HL);
             assertThat(context.getBean(SignalSources.class).divergences()).isEqualTo(SignalSource.TV);
         }
@@ -130,7 +133,7 @@ class MarketDataConfigTest {
 
         @Test
         void divergencesAreComputed_andTheContextStillHasOneStrategyOfThatName() {
-            assertThat(context.getBean(ClosedCandleListener.class)).isInstanceOf(ShadowDivergenceService.class);
+            assertThat(kinds(context)).containsExactly(ShadowDivergenceService.class, PriceAlertService.class);
             assertThat(context.getBeansOfType(Scenario.class).values())
                     .filteredOn(s -> s.name().equals("DOUBLE_DIVERGENCE_STRATEGY")).hasSize(1);
         }
@@ -153,6 +156,24 @@ class MarketDataConfigTest {
             assertThat(context.getBean(ShadowDivergenceRepository.class)).isNotNull();
             assertThat(context.getBeansOfType(ClosedCandleListener.class)).isEmpty();
         }
+
+        @Test
+        void priceAlertsExistAnyway_theyJustNeverGetAPrice() {
+            assertThat(context.getBean(PriceAlertService.class)).isNotNull();
+        }
+    }
+
+    /**
+     * Klasy odbiorców zamkniętych świec, w kolejności wywołania; odbiorca alertów cenowych —
+     * rozpoznany po instancji z beana serwisu — jako {@code PriceAlertService}.
+     */
+    private static List<Class<?>> kinds(ApplicationContext context) {
+        ClosedCandleListener listener = context.getBean(ClosedCandleListener.class);
+        ClosedCandleListener priceAlerts = context.getBean(PriceAlertService.class).closedCandles();
+        assertThat(listener).isInstanceOf(CompositeClosedCandleListener.class);
+        return ((CompositeClosedCandleListener) listener).listeners().stream()
+                .<Class<?>>map(l -> l == priceAlerts ? PriceAlertService.class : l.getClass())
+                .toList();
     }
 
     @Test

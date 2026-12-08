@@ -48,7 +48,8 @@ public class CompositeClosedCandleListener implements ClosedCandleListener {
         }
     }
 
-    List<ClosedCandleListener> listeners() {
+    /** Odbiorcy w kolejności wywołania — do sprawdzenia złożenia w {@code MarketDataConfigTest}. */
+    public List<ClosedCandleListener> listeners() {
         return listeners;
     }
 }
