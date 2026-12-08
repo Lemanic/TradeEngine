@@ -1,4 +1,4 @@
-package pl.tradeengine.backtest.indicators;
+package pl.tradeengine.domain.indicator;
 
 import lombok.extern.slf4j.Slf4j;
 import pl.tradeengine.domain.model.Direction;
@@ -14,6 +14,19 @@ import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.Optional;
 
+/**
+ * Fair Value Gap ze skryptu „Fair Value Gap [LuxLemaneiro]” (LuxAlgo z alertem JSON) — tak, jak
+ * wysyłał alerty {@code /fvg}, z wejściami domyślnymi (próg 0%):
+ * <pre>
+ * bull_fvg = low > high[2] and close[1] > high[2] and (low - high[2]) / high[2] > 0   // strefa [high[2], low]
+ * bear_fvg = high < low[2] and close[1] < low[2] and (low[2] - high) / high > 0       // strefa [high, low[2]]
+ * </pre>
+ * Warunek {@code close[1]} (świeca środkowa zamyka się za krawędzią pierwszej) doszedł 2026-11-28;
+ * wcześniej tu go nie było. Na 90 dniach historii zmienia ~0,5% stref — przy prawdziwej luce świeca
+ * środkowa i tak prawie zawsze się tam zamyka — ale bez niego to nie byłby ten sam wskaźnik.
+ *
+ * <p>Jeden obiekt na rynek i interwał; nie jest bezpieczny wątkowo.
+ */
 @Slf4j
 public class FvgDetector {
 
@@ -38,7 +51,7 @@ public class FvgDetector {
         Symbol symbol = currentCandle.symbol();
         Timeframe timeframe = currentCandle.timeframe();
 
-        if (c2.high().compareTo(c0.low()) < 0) {
+        if (c2.high().compareTo(c0.low()) < 0 && c1.close().compareTo(c2.high()) > 0) {
             log.debug("Detected Bullish FVG on {} {} at {}: [{} - {}]",
                     symbol.code(), timeframe, c0.closeTime(), c2.high(), c0.low());
 
@@ -48,7 +61,7 @@ public class FvgDetector {
             ));
         }
 
-        if (c2.low().compareTo(c0.high()) > 0) {
+        if (c2.low().compareTo(c0.high()) > 0 && c1.close().compareTo(c2.low()) < 0) {
             log.debug("Detected Bearish FVG on {} {} at {}: [{} - {}]",
                     symbol.code(), timeframe, c0.closeTime(), c0.high(), c2.low());
 

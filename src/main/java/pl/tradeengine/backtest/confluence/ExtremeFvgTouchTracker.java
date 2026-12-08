@@ -1,6 +1,6 @@
 package pl.tradeengine.backtest.confluence;
 
-import pl.tradeengine.backtest.indicators.FvgDetector;
+import pl.tradeengine.domain.indicator.FvgDetector;
 import pl.tradeengine.domain.model.Direction;
 import pl.tradeengine.domain.model.FvgZone;
 import pl.tradeengine.domain.model.PriceCandle;

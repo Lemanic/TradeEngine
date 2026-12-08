@@ -1,6 +1,6 @@
 package pl.tradeengine.backtest.structure;
 
-import pl.tradeengine.backtest.indicators.FvgDetector;
+import pl.tradeengine.domain.indicator.FvgDetector;
 import pl.tradeengine.backtest.trade.OpenFvg;
 import pl.tradeengine.domain.model.Direction;
 import pl.tradeengine.domain.model.FvgZone;

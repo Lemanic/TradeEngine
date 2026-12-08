@@ -3,7 +3,7 @@ package pl.tradeengine.backtest;
 import lombok.extern.slf4j.Slf4j;
 import pl.tradeengine.backtest.export.TradeReportWriter;
 import pl.tradeengine.backtest.export.TradesPineExporter;
-import pl.tradeengine.backtest.indicators.WaveTrendIndicator;
+import pl.tradeengine.domain.indicator.WaveTrendIndicator;
 import pl.tradeengine.backtest.indicators.WtDivergenceDetector;
 import pl.tradeengine.backtest.loader.HistoricalCandleLoader;
 import pl.tradeengine.backtest.repository.InMemoryDivergenceRepository;
