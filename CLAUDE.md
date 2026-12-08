@@ -932,3 +932,4 @@ The Telegram fill alerts follow the same shape in a `fill/` sub-package (`domain
 only Spring entry points are `config/FillAlertConfig` and `adapter/inbound/FillAlertScheduler`.
 
 CSV historical data for backtests lives in `data/` (BTCUSDT, GOLD, USDPLN at H1/H4/D1/W1). Backtest output (Pine Script) goes to `output/`.
+`data/` is git-ignored and local only: the candles are TradingView exports, and the repo is public — do not add them back.

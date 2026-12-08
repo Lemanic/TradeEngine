@@ -114,6 +114,10 @@ USDPLN), back the real scenarios with in-memory repositories and synthesize the 
 the webhook flow produces. Output is Pine Script written to `output/`, to be overlaid back on the
 chart.
 
+The candles are not in the repository: they are TradingView exports, which TradingView's terms do not
+allow republishing, so `data/` is git-ignored. Export them yourself as `data/{asset}_{timeframe}.csv`
+with the header `time,open,high,low,close` (time as Unix seconds or `YYYY-MM-DD`).
+
 - `BacktestApplication` runs both Grinder scenarios.
 - `DoubleDivergenceBacktest [timeframe] [asset]` runs the double-divergence strategy on one
   timeframe. Divergences are recomputed from the candles by a 1:1 port of the VuManChu Cipher B
