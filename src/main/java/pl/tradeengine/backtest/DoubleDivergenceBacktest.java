@@ -3,7 +3,7 @@ package pl.tradeengine.backtest;
 import lombok.extern.slf4j.Slf4j;
 import pl.tradeengine.backtest.export.TradingViewExporter;
 import pl.tradeengine.domain.indicator.WaveTrendIndicator;
-import pl.tradeengine.backtest.indicators.WtDivergenceDetector;
+import pl.tradeengine.domain.indicator.WavetrendDivergenceDetector;
 import pl.tradeengine.backtest.loader.HistoricalCandleLoader;
 import pl.tradeengine.backtest.repository.InMemoryDivergenceRepository;
 import pl.tradeengine.domain.event.DivergenceDetectedEvent;
@@ -26,8 +26,10 @@ import java.util.Optional;
 /**
  * Backtest of DOUBLE_DIVERGENCE_STRATEGY on one timeframe of one asset, no Spring.
  *
- * <p>Divergences are synthesised from CSV candles with {@link WtDivergenceDetector} (a port of
- * VuManChu Cipher B) and fed to the real {@link DoubleDivergenceScenario}, the way
+ * <p>Divergences are synthesised from CSV candles with {@link WavetrendDivergenceDetector} — the
+ * "Wavetrend in Dynamic Zones" algorithm that sends the live {@code /divergence} alerts (verified
+ * 2026-11-28 against the production alerts; until then this ran on a Cipher B port, a different
+ * signal) — and fed to the real {@link DoubleDivergenceScenario}, the way
  * {@code WebhookProcessingService.handleDivergence} does: save first, then emit the event.
  *
  * <p>Usage: {@code DoubleDivergenceBacktest [timeframe] [asset] [startDate]}; defaults H4, btc and
@@ -48,14 +50,15 @@ public class DoubleDivergenceBacktest {
         InMemoryDivergenceRepository divergenceRepo = new InMemoryDivergenceRepository();
         DoubleDivergenceScenario scenario = new DoubleDivergenceScenario(divergenceRepo);
         WaveTrendIndicator wt = new WaveTrendIndicator(9, 12, 3);
-        WtDivergenceDetector detector = new WtDivergenceDetector();
+        WavetrendDivergenceDetector detector = new WavetrendDivergenceDetector();
 
         List<AlertToSend> alerts = new ArrayList<>();
         int divergences = 0;
 
         for (PriceCandle candle : candles) {
-            double wt2 = wt.next(PriceCandleUtils.hlc3(candle)).wt2();
-            Optional<Direction> div = detector.next(wt2, candle.high().doubleValue(), candle.low().doubleValue());
+            double wt1 = wt.next(PriceCandleUtils.hlc3(candle)).wt1();
+            Optional<Direction> div = detector.next(wt1, candle.high().doubleValue(), candle.low().doubleValue())
+                    .map(WavetrendDivergenceDetector.Divergence::direction);
             if (div.isEmpty()) {
                 continue;
             }
