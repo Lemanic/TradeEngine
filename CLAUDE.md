@@ -1105,3 +1105,4 @@ Spring entry points are `config/MarketDataConfig` and `adapter/inbound/CandleCol
 schema is `sql/market_candle_schema.sql`.
 
 CSV historical data for backtests lives in `data/` (BTCUSDT, GOLD, USDPLN at H1/H4/D1/W1). Backtest output (Pine Script) goes to `output/`.
+`data/` is git-ignored and local only: the candles are TradingView exports, and the repo is public — do not add them back.

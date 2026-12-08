@@ -35,3 +35,6 @@ build/
 ### Lokalne sekrety — repo jest publiczne, te pliki nigdy nie wchodzą do gita ###
 /config/
 .env.local
+
+### Świece do backtestów — eksporty z TradingView, regulamin nie pozwala ich publikować ###
+/data/
