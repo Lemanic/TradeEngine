@@ -287,6 +287,49 @@ restart. Driven from the dashboard through `/api/strategies` (`adapter.inbound.S
 
 Prod runs `ddl-auto: validate`, so run `sql/alert_mute_schema.sql` **before** deploying the jar.
 
+### Price alerts (Telegram)
+
+Commands in the owner's Telegram chat: `/alert btc 45123 dobijamy h1 fvg` stores a one-shot alert,
+`/alerts` lists the active ones, `/del 12` (or `/del 12 14`) cancels. When the price touches or
+crosses the level a message with the note goes out through `NotificationPublisher`. No expiry.
+
+Buttons: the `/alert` confirmation carries "❌ Anuluj #N" and `/alerts` one button per alert. A
+tap cancels like `/del` and edits the message it sat under (confirmation → "anulowany" without the
+button, list → refreshed). Nothing is configured on Telegram's side — inline buttons work for any
+bot and taps arrive through the same long polling. Callback data is `pa:del:N` / `pa:list-del:N`
+(Telegram caps it at 64 bytes, `BotReply.Button` checks).
+
+```
+TelegramAlertPublisher (the one long-polling bot: messages and button taps)
+    →  PriceAlertCommands (parsing, buttons)
+    →  PriceAlertService.create / active / cancel   (table price_alert)
+CandleCollectionRunner.onUpdate   →  PriceAlertService.onLiveUpdate   (every trade, seconds)
+CandleCollectionService (M5 closed, gap fill, warm-up)  →  PriceAlertService.closedCandles()
+```
+
+- **Prices come only from candle collection.** With `market-data.hyperliquid.enabled: false`
+  (dev, test) the command answers "no fresh price" and stores nothing. Only the 43 collected
+  markets; names resolve by coin, coin without `xyz:`, coin without `k` for per-1000 markets, the
+  app symbol, or with a quote suffix stripped (`MarketNames`). A name fitting two markets fits none.
+- **Commands and taps are accepted only from `app.telegram.chat-id`** — anyone can find the bot.
+  `TelegramAlertPublisher` is `@Profile("prod")`, so there is no way to send a command in dev.
+- **Direction is fixed at creation** (level above the price → wait for a rise). A level more than
+  10× from the price is refused as a typo; that also catches `45,123` (comma is always decimal).
+- **Only prices after creation count.** A candle's high/low cover its whole span, so the candle in
+  progress at creation counts by its close plus any high/low beyond the state captured at creation
+  (`Watched.baseline`, in memory only — after a restart that candle counts by its close).
+- **Warm-up is checked too**, unlike the indicators: a touch while the app was down arrives late,
+  marked "wykryte z opóźnieniem", rather than being lost.
+- `PriceAlertService` is a bean but **not** a `ClosedCandleListener` — a second bean of that type
+  would break injection into `CandleCollectionService`; `closedCandles()` is the listener.
+- Prices are `NUMERIC(38, 18)` like the candles: PEPE per token is ~0.000004, and per token is what
+  the user types (not Hyperliquid's per-1000 `kPEPE` price).
+- **Cancelling and firing exclude each other**: both run under the service's lock. Triggered and
+  cancelled rows stay in `price_alert` (status, `triggered_at` / `cancelled_at`), so an old number
+  or an old button answers what happened to it.
+
+Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** deploying the jar.
+
 ## Portfolio module
 
 Hourly snapshots of a crypto portfolio plus a read API for the dashboard. Independent of the

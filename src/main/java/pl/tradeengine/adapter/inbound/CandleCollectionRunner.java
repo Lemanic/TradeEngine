@@ -26,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * Napędza zbieranie świec. Wszystko dzieje się na <b>jednym wątku</b> ({@link Worker}):
@@ -88,6 +89,7 @@ public class CandleCollectionRunner implements SmartLifecycle, CandleStream.List
     private final Duration sweepInterval;
     private final Duration pruneInterval;
     private final Duration closeGrace;
+    private final Consumer<Candle> liveUpdates;
 
     private final Set<Symbol> ready = new LinkedHashSet<>();
     private final Map<Symbol, Instant> gapAttempted = new HashMap<>();
@@ -98,6 +100,19 @@ public class CandleCollectionRunner implements SmartLifecycle, CandleStream.List
     public CandleCollectionRunner(CandleCollectionService service, CandleStreamTracker tracker, CandleStream stream,
                                   List<Market> markets, Worker worker, Clock clock, Duration sweepInterval,
                                   Duration pruneInterval, Duration closeGrace) {
+        this(service, tracker, stream, markets, worker, clock, sweepInterval, pruneInterval, closeGrace, update -> {
+        });
+    }
+
+    /**
+     * @param liveUpdates dostaje każdą aktualizację trwającej świecy, na wątku roboczym, zanim
+     *                    tracker zdecyduje o zamknięciu — tu wpinają się alerty cenowe, którym
+     *                    zamknięta świeca przyszłaby za późno. Wyjątek z niego jest logowany i nie
+     *                    zatrzymuje zbierania.
+     */
+    public CandleCollectionRunner(CandleCollectionService service, CandleStreamTracker tracker, CandleStream stream,
+                                  List<Market> markets, Worker worker, Clock clock, Duration sweepInterval,
+                                  Duration pruneInterval, Duration closeGrace, Consumer<Candle> liveUpdates) {
         this.service = service;
         this.tracker = tracker;
         this.stream = stream;
@@ -108,6 +123,7 @@ public class CandleCollectionRunner implements SmartLifecycle, CandleStream.List
         this.sweepInterval = sweepInterval;
         this.pruneInterval = pruneInterval;
         this.closeGrace = closeGrace;
+        this.liveUpdates = liveUpdates;
     }
 
     @Override
@@ -160,7 +176,18 @@ public class CandleCollectionRunner implements SmartLifecycle, CandleStream.List
 
     @Override
     public void onUpdate(Candle update) {
-        submit(() -> tracker.onUpdate(update).ifPresent(this::handleClosed));
+        submit(() -> {
+            notifyLive(update);
+            tracker.onUpdate(update).ifPresent(this::handleClosed);
+        });
+    }
+
+    private void notifyLive(Candle update) {
+        try {
+            liveUpdates.accept(update);
+        } catch (RuntimeException e) {
+            log.error("Obsluga aktualizacji {} na zywo nie powiodla sie: {}", update.symbol().code(), e.toString(), e);
+        }
     }
 
     @Override

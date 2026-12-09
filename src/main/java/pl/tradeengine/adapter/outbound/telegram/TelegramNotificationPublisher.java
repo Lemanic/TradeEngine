@@ -22,7 +22,7 @@ import java.util.Map;
  * <p><b>Dlaczego nie przez {@link TelegramAlertPublisher}</b>, który ma już bota: tamten rejestruje
  * {@code TelegramLongPollingBot}, a drugi bot na tym samym tokenie to dwa równoległe
  * {@code getUpdates} i konflikt HTTP 409 od Telegrama. Do wysyłania wiadomości long polling nie
- * jest do niczego potrzebny — ta aplikacja i tak nie odbiera komend.
+ * jest do niczego potrzebny — komendy (np. {@code /alert}) odbiera tamten bot.
  *
  * <p>Bez {@code parse_mode}, czyli treść idzie dosłownie: żaden znak w tickerze ani w liczbie nie
  * zostanie wzięty za składnię Markdownu.

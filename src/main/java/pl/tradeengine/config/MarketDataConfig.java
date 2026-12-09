@@ -22,6 +22,7 @@ import pl.tradeengine.application.service.candle.CandleStreamTracker;
 import pl.tradeengine.application.service.candle.ShadowDivergenceAlerts;
 import pl.tradeengine.application.service.candle.ShadowDivergenceService;
 import pl.tradeengine.application.service.candle.ShadowDivergenceSignals;
+import pl.tradeengine.application.service.pricealert.PriceAlertService;
 import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.candle.Market;
@@ -101,6 +102,7 @@ public class MarketDataConfig {
      * Odbiorcy zamkniętych świec. Dywergencje (etap 3) liczą się zawsze, gdy włączone; z nich albo
      * alerty cienia {@code HL ·} obok TV ({@code signals.divergences: TV}), albo prawdziwe sygnały
      * ({@code HL}). Momentum, cena i FVG (etap 4) — tylko przy {@code signals.momentum-price-fvg: HL}.
+     * Alerty cenowe — zawsze, jako ostatni odbiorca.
      *
      * <p>Druga instancja {@link DoubleDivergenceScenario} na dywergencjach z cienia <b>nie jest
      * beanem</b>: {@code ScenarioRegistry} zbiera wszystkie beany typu {@code Scenario} po
@@ -112,7 +114,8 @@ public class MarketDataConfig {
                                                      ScenarioRegistry scenarioRegistry,
                                                      WebhookProcessingService webhookProcessingService,
                                                      SignalSources signalSources,
-                                                     MarketDataProperties allProperties) {
+                                                     MarketDataProperties allProperties,
+                                                     PriceAlertService priceAlertService) {
         MarketDataProperties.Shadow shadow = properties.getShadow();
         List<ClosedCandleListener> listeners = new ArrayList<>();
 
@@ -139,9 +142,11 @@ public class MarketDataConfig {
                     w1Fvg ? "wlaczone" : "wylaczone");
         }
         if (listeners.isEmpty()) {
-            log.info("Zadnych sygnalow ze swiec — tylko zbieranie");
-            return ClosedCandleListener.NONE;
+            log.info("Zadnych sygnalow ze swiec — tylko zbieranie i alerty cenowe");
         }
+        // Alerty cenowe zawsze: zamknięte M5 (także dociągnięte po przerwie) to ich druga droga obok
+        // aktualizacji na żywo — patrz candleCollectionRunner.
+        listeners.add(priceAlertService.closedCandles());
         return listeners.size() == 1 ? listeners.get(0) : new CompositeClosedCandleListener(listeners);
     }
 
@@ -181,9 +186,11 @@ public class MarketDataConfig {
     @Bean
     public CandleCollectionRunner candleCollectionRunner(CandleCollectionService candleCollectionService,
                                                          HyperliquidCandleStream hyperliquidCandleStream,
-                                                         List<Market> candleMarkets) {
+                                                         List<Market> candleMarkets,
+                                                         PriceAlertService priceAlertService) {
         return new CandleCollectionRunner(candleCollectionService, new CandleStreamTracker(properties.getCloseGrace()),
                 hyperliquidCandleStream, candleMarkets, CandleCollectionRunner.singleThread("candle-collector"),
-                clock, properties.getSweepInterval(), properties.getPruneInterval(), properties.getCloseGrace());
+                clock, properties.getSweepInterval(), properties.getPruneInterval(), properties.getCloseGrace(),
+                priceAlertService::onLiveUpdate);
     }
 }
