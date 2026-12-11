@@ -71,14 +71,44 @@ class CompoundingSimulatorTest {
         assertThat(o.trading().maxDrawdownPct()).isCloseTo(0, within(1e-9));
     }
 
+    @Test
+    void aLadderSizesEachBuyByItsNumberInTheCycleAndSkipsThePastTheEnd() {
+        CompoundingSimulator sim = sim(new Settings(1000, 0.25, 0, 0, new double[]{0.10, 0.25, 0.50}), d -> 100.0);
+        List<CompoundingSimulator.NumberedSignal> buys = List.of(
+                new CompoundingSimulator.NumberedSignal(signal(5, 100), 1),
+                new CompoundingSimulator.NumberedSignal(signal(6, 100), 2),
+                new CompoundingSimulator.NumberedSignal(signal(7, 100), 3),
+                new CompoundingSimulator.NumberedSignal(signal(8, 100), 4));
+
+        Outcome o = sim.runNumbered(buys, List.of(), JAN, JAN.plusMonths(1));
+
+        assertThat(o.trading().cash()).isCloseTo(1000 * 0.90 * 0.75 * 0.50, within(1e-9));
+        assertThat(o.buys()).isEqualTo(3);
+    }
+
+    @Test
+    void theRunnerIsNeverSoldInTheCompoundingPotEither() {
+        // All in at 100 (10 BTC), core 70%: a full sale sells the 3 BTC above it, never more.
+        CompoundingSimulator sim = sim(new Settings(1000, 1.0, 1.0, 0.7, null), d -> 100.0);
+
+        Outcome o = sim.run(List.of(signal(5, 100)), List.of(signal(10, 200), signal(15, 200)), JAN, JAN.plusMonths(1));
+
+        assertThat(o.trading().btc()).isCloseTo(7, within(1e-9));
+        assertThat(o.trading().cash()).isCloseTo(600, within(1e-9));
+    }
+
     private static CompoundingSimulator sim(double buyFraction, double sellFraction, Function<LocalDate, Double> price) {
+        return sim(new Settings(1000, buyFraction, sellFraction), price);
+    }
+
+    private static CompoundingSimulator sim(Settings settings, Function<LocalDate, Double> price) {
         List<Candle> daily = new ArrayList<>();
         for (LocalDate d = LocalDate.of(2026, 1, 1); d.isBefore(LocalDate.of(2026, 3, 1)); d = d.plusDays(1)) {
             double p = price.apply(d);
             Instant open = d.atStartOfDay(ZoneOffset.UTC).toInstant();
             daily.add(new Candle(open, open.plus(Duration.ofDays(1)), p, p, p));
         }
-        return new CompoundingSimulator(new Settings(1000, buyFraction, sellFraction), daily);
+        return new CompoundingSimulator(settings, daily);
     }
 
     private static Signal signal(int day, double price) {

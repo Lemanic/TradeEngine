@@ -92,14 +92,43 @@ class ProfitTakingSimulatorTest {
         assertThat(o.cash()).isCloseTo(125 * 0.75, within(1e-9));
     }
 
+    @Test
+    void theRunnerIsNeverSold() {
+        // 2.5 BTC bought, core 60% = 1.5 BTC kept; selling 100% of the rest sells exactly 1 BTC.
+        ProfitTakingSimulator sim = sim(1.0, 1, 0.6, d -> 100.0);
+
+        Outcome o = sim.run(List.of(signal(5, 100)), List.of(signal(10, 200), signal(12, 300)), JAN, JAN.plusMonths(1));
+
+        assertThat(o.soldBtc()).isCloseTo(1.0, within(1e-9));
+        assertThat(o.sells()).isEqualTo(1);   // the second sale finds nothing above the core
+    }
+
+    @Test
+    void theRunnerGrowsWithEveryBuyIncludingReinvestedProceeds() {
+        // Buy 2.5 BTC, core 50%: sell half of the 1.25 above it (0.625 BTC at 200 = 125 USD). The next buy spends
+        // 250 + 125 at 100 = 3.75 BTC, so 6.25 BTC were bought in all and the core is 3.125.
+        ProfitTakingSimulator sim = sim(0.5, 1, 0.5, d -> 100.0);
+
+        Outcome o = sim.run(List.of(signal(5, 100), signal(20, 100)), List.of(signal(10, 200), signal(25, 100)),
+                JAN, JAN.plusMonths(1));
+
+        double held = 2.5 - 0.625 + 3.75;
+        assertThat(o.soldBtc()).isCloseTo(0.625 + (held - 3.125) * 0.5, within(1e-9));
+    }
+
     private static ProfitTakingSimulator sim(double sellFraction, double reinvestShare, Function<LocalDate, Double> price) {
+        return sim(sellFraction, reinvestShare, 0, price);
+    }
+
+    private static ProfitTakingSimulator sim(double sellFraction, double reinvestShare, double core,
+                                             Function<LocalDate, Double> price) {
         List<Candle> daily = new ArrayList<>();
         for (LocalDate d = LocalDate.of(2026, 1, 1); d.isBefore(LocalDate.of(2026, 7, 1)); d = d.plusDays(1)) {
             double p = price.apply(d);
             Instant open = d.atStartOfDay(ZoneOffset.UTC).toInstant();
             daily.add(new Candle(open, open.plus(Duration.ofDays(1)), p, p, p));
         }
-        return new ProfitTakingSimulator(new Settings(1000, 4, Duration.ofDays(90), sellFraction, reinvestShare), daily);
+        return new ProfitTakingSimulator(new Settings(1000, 4, Duration.ofDays(90), sellFraction, reinvestShare, core), daily);
     }
 
     /** A signal on day {@code day} of January at noon. */

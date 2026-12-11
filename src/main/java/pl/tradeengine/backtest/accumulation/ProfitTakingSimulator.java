@@ -21,8 +21,10 @@ import java.util.List;
  * bought at that daily close, and what is left at the end of the period is bought at the last close. On
  * top of that:
  * <ul>
- *     <li>a <b>sell signal</b> sells {@code sellFraction} of the BTC held at that moment, at the signal price;
- *     the dollars go to a separate <b>proceeds</b> pot;</li>
+ *     <li>a <b>sell signal</b> sells {@code sellFraction} of the BTC held above the <b>runner</b>, at the signal
+ *     price; the dollars go to a separate <b>proceeds</b> pot. The runner is {@code coreFraction} of all BTC
+ *     bought so far and is never sold, so with a core of 0.5 at most half of what was accumulated can ever
+ *     be out of the market;</li>
  *     <li>every <b>buy signal</b> also spends {@code reinvestShare} of the proceeds pot — profits wait for the
  *     next dip instead of being swept, so selling high and buying back lower shows up as more BTC.</li>
  * </ul>
@@ -32,13 +34,14 @@ import java.util.List;
 public final class ProfitTakingSimulator {
 
     public record Settings(double monthlyBudget, int packetsPerMonth, Duration sweepAfter, double sellFraction,
-                           double reinvestShare) {
+                           double reinvestShare, double coreFraction) {
         public Settings {
             if (monthlyBudget <= 0 || packetsPerMonth < 1 || sweepAfter.isNegative()) {
                 throw new IllegalArgumentException("need a positive budget, at least one packet, a non-negative sweep age");
             }
-            if (sellFraction < 0 || sellFraction > 1 || reinvestShare < 0 || reinvestShare > 1) {
-                throw new IllegalArgumentException("sellFraction and reinvestShare must be within [0, 1]");
+            if (sellFraction < 0 || sellFraction > 1 || reinvestShare < 0 || reinvestShare > 1
+                    || coreFraction < 0 || coreFraction > 1) {
+                throw new IllegalArgumentException("sellFraction, reinvestShare and coreFraction must be within [0, 1]");
             }
         }
     }
@@ -109,7 +112,7 @@ public final class ProfitTakingSimulator {
                     trading.buy(reinvest, price);
                     hold.buy(spend(holdCash, packet), price);
                 } else {
-                    double qty = trading.btc * settings.sellFraction();
+                    double qty = Math.max(0, trading.btc - trading.bought * settings.coreFraction()) * settings.sellFraction();
                     if (qty > 0) {
                         trading.btc -= qty;
                         trading.proceeds += qty * price;
@@ -142,11 +145,13 @@ public final class ProfitTakingSimulator {
         double soldUsd;
         double soldBtc;
         double reinvested;
+        double bought;
         int sells;
 
         void buy(double usd, double price) {
             if (usd > 0) {
                 btc += usd / price;
+                bought += usd / price;
             }
         }
     }

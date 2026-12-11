@@ -15,8 +15,11 @@ import java.util.List;
  * would {@code initialCapital} have become”, with no monthly deposits. Pure, no Spring.
  *
  * <ul>
- *     <li>a <b>buy signal</b> spends {@code buyFraction} of the cash in hand;</li>
- *     <li>a <b>sell signal</b> sells {@code sellFraction} of the BTC held; the dollars rejoin the same cash.</li>
+ *     <li>a <b>buy signal</b> spends {@code buyFraction} of the cash in hand — or, with a {@code ladder}, the
+ *     share for its number within the cycle ({@code ladder[0]} for the first buy, {@code ladder[1]} for the
+ *     second…), and buys past the end of the ladder are skipped: a zone of {@code ladder.length} buys;</li>
+ *     <li>a <b>sell signal</b> sells {@code sellFraction} of the BTC held above the <b>runner</b>
+ *     ({@code coreFraction} of all BTC bought so far, never sold); the dollars rejoin the same cash.</li>
  * </ul>
  * Two comparisons run alongside: <b>buy and hold</b> (everything bought at the first daily close of the period)
  * and <b>buying only</b> (the same buy signals and sizing, never selling). Equity is marked at every daily close
@@ -24,13 +27,34 @@ import java.util.List;
  */
 public final class CompoundingSimulator {
 
-    public record Settings(double initialCapital, double buyFraction, double sellFraction) {
+    public record Settings(double initialCapital, double buyFraction, double sellFraction, double coreFraction,
+                           double[] ladder) {
         public Settings {
-            if (initialCapital <= 0 || buyFraction <= 0 || buyFraction > 1 || sellFraction < 0 || sellFraction > 1) {
-                throw new IllegalArgumentException("need positive capital, buyFraction in (0, 1], sellFraction in [0, 1]");
+            if (initialCapital <= 0 || buyFraction <= 0 || buyFraction > 1 || sellFraction < 0 || sellFraction > 1
+                    || coreFraction < 0 || coreFraction > 1) {
+                throw new IllegalArgumentException("need positive capital, buyFraction in (0, 1], sellFraction and "
+                        + "coreFraction in [0, 1]");
+            }
+            if (ladder != null && (ladder.length == 0 || java.util.Arrays.stream(ladder).anyMatch(f -> f <= 0 || f > 1))) {
+                throw new IllegalArgumentException("a ladder needs at least one share, each in (0, 1]");
             }
         }
+
+        public Settings(double initialCapital, double buyFraction, double sellFraction) {
+            this(initialCapital, buyFraction, sellFraction, 0, null);
+        }
+
+        /** The share of cash the {@code number}-th buy of a cycle spends; 0 = skip it. */
+        double share(int number) {
+            if (ladder == null) {
+                return buyFraction;
+            }
+            return number >= 1 && number <= ladder.length ? ladder[number - 1] : 0;
+        }
     }
+
+    /** A buy signal with its number within its cycle (1 = the first buy of the cycle). */
+    public record NumberedSignal(Signal signal, int number) {}
 
     /** One run's end state; {@code maxDrawdownPct} is negative or zero. */
     public record Book(double equity, double btc, double cash, double maxDrawdownPct) {
@@ -49,13 +73,18 @@ public final class CompoundingSimulator {
         this.daily = List.copyOf(daily);
     }
 
+    /** Every buy treated as the first of its cycle — enough when there is no ladder. */
     public Outcome run(List<Signal> allBuys, List<Signal> allSells, YearMonth from, YearMonth toExclusive) {
+        return runNumbered(allBuys.stream().map(s -> new NumberedSignal(s, 1)).toList(), allSells, from, toExclusive);
+    }
+
+    public Outcome runNumbered(List<NumberedSignal> allBuys, List<Signal> allSells, YearMonth from, YearMonth toExclusive) {
         Instant a = from.atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant b = toExclusive.atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
         List<Candle> days = daily.stream().filter(d -> !d.open().isBefore(a) && d.open().isBefore(b)).toList();
         List<Event> events = new ArrayList<>();
-        allBuys.stream().filter(s -> within(s, a, b)).forEach(s -> events.add(new Event(s, true)));
-        allSells.stream().filter(s -> within(s, a, b)).forEach(s -> events.add(new Event(s, false)));
+        allBuys.stream().filter(s -> within(s.signal(), a, b)).forEach(s -> events.add(new Event(s.signal(), true, s.number())));
+        allSells.stream().filter(s -> within(s, a, b)).forEach(s -> events.add(new Event(s, false, 0)));
         events.sort(Comparator.comparing((Event e) -> e.signal().time()).thenComparing(Event::buy));
 
         double capital = settings.initialCapital();
@@ -75,14 +104,19 @@ public final class CompoundingSimulator {
                 Event e = events.get(next++);
                 double price = e.signal().price();
                 if (e.buy()) {
-                    trading.buy(trading.cash * settings.buyFraction(), price);
-                    buyingOnly.buy(buyingOnly.cash * settings.buyFraction(), price);
-                    buys++;
+                    double share = settings.share(e.number());
+                    if (share > 0) {
+                        trading.buy(trading.cash * share, price);
+                        buyingOnly.buy(buyingOnly.cash * share, price);
+                        buys++;
+                    }
                 } else if (trading.btc > 0 && settings.sellFraction() > 0) {
-                    double qty = trading.btc * settings.sellFraction();
-                    trading.btc -= qty;
-                    trading.cash += qty * price;
-                    sells++;
+                    double qty = Math.max(0, trading.btc - trading.bought * settings.coreFraction()) * settings.sellFraction();
+                    if (qty > 1e-12) {
+                        trading.btc -= qty;
+                        trading.cash += qty * price;
+                        sells++;
+                    }
                 }
             }
             trading.mark(day.closePrice());
@@ -93,11 +127,12 @@ public final class CompoundingSimulator {
         return new Outcome(trading.book(last), buyingOnly.book(last), hold.book(last), buys, sells, capital);
     }
 
-    private record Event(Signal signal, boolean buy) {}
+    private record Event(Signal signal, boolean buy, int number) {}
 
     private static final class Pot {
         double cash;
         double btc;
+        double bought;
         double peak;
         double maxDrawdown;
 
@@ -110,6 +145,7 @@ public final class CompoundingSimulator {
             if (usd > 0) {
                 cash -= usd;
                 btc += usd / price;
+                bought += usd / price;
             }
         }
 

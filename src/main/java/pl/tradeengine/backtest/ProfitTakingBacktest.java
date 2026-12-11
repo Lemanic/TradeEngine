@@ -88,7 +88,7 @@ public class ProfitTakingBacktest {
             for (double f : SELL_FRACTIONS) {
                 ProfitTakingSimulator sim = new ProfitTakingSimulator(new ProfitTakingSimulator.Settings(
                         AccumulationGridBacktest.BUDGET.monthlyBudget(), AccumulationGridBacktest.BUDGET.packetsPerMonth(),
-                        AccumulationGridBacktest.BUDGET.sweepAfter(), f, reinvestShare), data.scorerCandles(Timeframe.D1));
+                        AccumulationGridBacktest.BUDGET.sweepAfter(), f, reinvestShare, 0), data.scorerCandles(Timeframe.D1));
                 Map<String, Outcome> outcomes = new LinkedHashMap<>();
                 for (PeriodDef p : periods) {
                     outcomes.put(p.name(), sim.run(buySignals, sells, p.from(), p.toExclusive()));
@@ -103,6 +103,130 @@ public class ProfitTakingBacktest {
         writeCsv(Paths.get("output/" + name + "_profit_taking" + suffix + ".csv"), lines, periods);
         exportPine(name + suffix, buyVariant, buys, best, periods);
         compounding(name, buyVariant, data, buySignals, candidates, periods);
+        runnerStudy(name + suffix, buyVariant, data, buys, candidates, periods);
+    }
+
+    static final double[] CORE_FRACTIONS = {0, 0.30, 0.50, 0.70};
+    static final double[] LADDER = {0.10, 0.25, 0.50};
+
+    /** One row of the runner study: the best sale for a core (and, compounding, a buy sizing), chosen on the ranking period. */
+    record RunnerPick(String mode, String sizing, double core, Candidate candidate, double sellFraction,
+                      Map<String, double[]> byPeriod) {}
+
+    /**
+     * The runner: a core of {@link #CORE_FRACTIONS} of all BTC bought is never sold, profit is taken only above
+     * it. For each core the best candidate and sale size is picked on the ranking period, in both money models;
+     * compounding also with the {@link #LADDER} sizing of a cycle's buys (10% of cash, then 25%, then 50%, no
+     * fourth buy). {@code byPeriod} holds: monthly — vs holding %, BTC-equivalent vs holding %; compounding —
+     * return %, max drawdown %, buying-only return %, buy-and-hold return %.
+     */
+    private static void runnerStudy(String name, Variant buyVariant, GridData data, Result buys, List<Candidate> candidates,
+                                    List<PeriodDef> periods) throws java.io.IOException {
+        List<Signal> buySignals = buys.buys().stream().map(b -> new Signal(b.time().toInstant(), b.price())).toList();
+        List<CompoundingSimulator.NumberedSignal> numbered = buys.buys().stream()
+                .map(b -> new CompoundingSimulator.NumberedSignal(new Signal(b.time().toInstant(), b.price()), b.number())).toList();
+        String rank = AccumulationGridBacktest.selection().name();
+        List<RunnerPick> picks = new ArrayList<>();
+        List<String> csv = new ArrayList<>();
+        csv.add("mode,sizing,core,candidate,sell_variant,sell_fraction,period,a,b,c,d");
+
+        for (double core : CORE_FRACTIONS) {
+            RunnerPick best = null;
+            for (Candidate c : candidates) {
+                List<Signal> sells = sells(c);
+                for (double f : SELL_FRACTIONS) {
+                    ProfitTakingSimulator sim = new ProfitTakingSimulator(new ProfitTakingSimulator.Settings(
+                            AccumulationGridBacktest.BUDGET.monthlyBudget(), AccumulationGridBacktest.BUDGET.packetsPerMonth(),
+                            AccumulationGridBacktest.BUDGET.sweepAfter(), f, reinvestShare, core), data.scorerCandles(Timeframe.D1));
+                    Map<String, double[]> by = new LinkedHashMap<>();
+                    for (PeriodDef p : periods) {
+                        Outcome o = sim.run(buySignals, sells, p.from(), p.toExclusive());
+                        by.put(p.name(), new double[]{o.vsHoldPct(), o.btcEquivalentVsHoldPct(), o.btc(), o.holdBtc()});
+                    }
+                    RunnerPick pick = new RunnerPick("wpłaty", "pakiet 1/4", core, c, f, by);
+                    csvRows(csv, pick);
+                    if (best == null || by.get(rank)[0] > best.byPeriod().get(rank)[0]) {
+                        best = pick;
+                    }
+                }
+            }
+            picks.add(best);
+        }
+
+        for (String sizing : List.of("25% gotówki", "drabinka 10/25/50")) {
+            double[] ladder = sizing.startsWith("drabinka") ? LADDER : null;
+            for (double core : CORE_FRACTIONS) {
+                RunnerPick best = null;
+                for (Candidate c : candidates) {
+                    List<Signal> sells = sells(c);
+                    for (double f : SELL_FRACTIONS) {
+                        CompoundingSimulator sim = new CompoundingSimulator(new CompoundingSimulator.Settings(
+                                COMPOUND_CAPITAL, 0.25, f, core, ladder), data.scorerCandles(Timeframe.D1));
+                        Map<String, double[]> by = new LinkedHashMap<>();
+                        for (PeriodDef p : periods) {
+                            CompoundingSimulator.Outcome o = sim.runNumbered(numbered, sells, p.from(), p.toExclusive());
+                            by.put(p.name(), new double[]{o.trading().returnPct(COMPOUND_CAPITAL), o.trading().maxDrawdownPct(),
+                                    o.buyingOnly().returnPct(COMPOUND_CAPITAL), o.buyAndHold().returnPct(COMPOUND_CAPITAL)});
+                        }
+                        RunnerPick pick = new RunnerPick("składany", sizing, core, c, f, by);
+                        csvRows(csv, pick);
+                        if (best == null || by.get(rank)[0] > best.byPeriod().get(rank)[0]) {
+                            best = pick;
+                        }
+                    }
+                }
+                picks.add(best);
+            }
+        }
+
+        StringBuilder s = new StringBuilder();
+        s.append(String.format(Locale.ROOT, "%n══ RUNNER · %s · zakupy %s · najlepsza sprzedaż dla każdego rdzenia (wybór na %s) ══%n",
+                name.toUpperCase(Locale.ROOT), buyVariant.label(), rank));
+        s.append("WPŁATY 1000 USD/mies. — portfel i BTC wobec samej akumulacji\n");
+        s.append(String.format(Locale.ROOT, "%-6s %-24s %5s", "rdzeń", "sprzedaż", "część"));
+        periods.forEach(p -> s.append(String.format(Locale.ROOT, " | %-7s %8s %8s", p.name(), "portfel", "BTC")));
+        s.append('\n');
+        for (RunnerPick p : picks) {
+            if (!p.mode().equals("wpłaty")) {
+                continue;
+            }
+            s.append(String.format(Locale.ROOT, "%5.0f%% %-24s %4.0f%%", p.core() * 100, p.candidate().row().variant.label(),
+                    p.sellFraction() * 100));
+            periods.forEach(per -> s.append(String.format(Locale.ROOT, " | %-7s %+7.2f%% %+7.2f%%", "",
+                    p.byPeriod().get(per.name())[0], p.byPeriod().get(per.name())[1])));
+            s.append('\n');
+        }
+        s.append(String.format(Locale.ROOT, "%nPROCENT SKŁADANY od %.0f USD — wynik i najgłębsze obsunięcie (tylko zakupy / trzymaj w nawiasie)%n",
+                COMPOUND_CAPITAL));
+        s.append(String.format(Locale.ROOT, "%-18s %-6s %-24s %5s", "zakupy", "rdzeń", "sprzedaż", "część"));
+        periods.forEach(p -> s.append(String.format(Locale.ROOT, " | %-7s %8s %7s %18s", p.name(), "wynik", "maxDD", "(zakupy / trzymaj)")));
+        s.append('\n');
+        for (RunnerPick p : picks) {
+            if (!p.mode().equals("składany")) {
+                continue;
+            }
+            s.append(String.format(Locale.ROOT, "%-18s %5.0f%% %-24s %4.0f%%", p.sizing(), p.core() * 100,
+                    p.candidate().row().variant.label(), p.sellFraction() * 100));
+            periods.forEach(per -> {
+                double[] v = p.byPeriod().get(per.name());
+                s.append(String.format(Locale.ROOT, " | %-7s %+7.1f%% %+6.1f%% (%+6.0f%% / %+6.0f%%)", "", v[0], v[1], v[2], v[3]));
+            });
+            s.append('\n');
+        }
+        log.info(s.toString());
+        Path out = Paths.get("output/" + name + "_runner.csv");
+        Files.write(out, csv);
+        log.info("Runner study written to {}", out);
+    }
+
+    private static List<Signal> sells(Candidate c) {
+        return c.row().real().buys().stream().map(b -> new Signal(b.time().toInstant(), b.price())).toList();
+    }
+
+    private static void csvRows(List<String> csv, RunnerPick p) {
+        p.byPeriod().forEach((period, v) -> csv.add(String.format(Locale.ROOT, "%s,%s,%.2f,%s,%s,%.2f,%s,%.4f,%.4f,%.6f,%.6f",
+                p.mode(), p.sizing(), p.core(), p.candidate().role(), p.candidate().row().variant.label(), p.sellFraction(),
+                period, v[0], v[1], v[2], v[3])));
     }
 
     static final double COMPOUND_CAPITAL = 1000;
