@@ -278,3 +278,13 @@ market-data:
       # (jak ANTUSDC.P, SPCXUSDC.P); niepotwierdzony, bo TV nic pod nim jeszcze nie wysłał.
       - { coin: "xyz:DRAM", symbol: "DRAMUSDC.P" }
       - { coin: "xyz:NVDA", symbol: "NVDAUSDC.P" }
+
+# Akumulacja momentum na sucho: sygnały ze świec BTC (H4>M15>M5 kupno, D1>M15>M5 sprzedaż),
+# wirtualne konto 1000 USD wg docs/momentum-accumulation-leverage-rules.txt, alerty w Telegramie,
+# ŻADNYCH zleceń. Stan konta w pliku względem katalogu roboczego (bez tabeli w bazie).
+# Pełna lista ustawień i wartości domyślne: config/AccumulationDryRunProperties.
+accumulation:
+  dry-run:
+    enabled: true
+    symbol: BTCUSD
+    state-file: accumulation-dry-run.json

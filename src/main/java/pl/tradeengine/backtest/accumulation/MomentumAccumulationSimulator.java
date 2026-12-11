@@ -1,5 +1,7 @@
 package pl.tradeengine.backtest.accumulation;
 
+import pl.tradeengine.domain.accumulation.AccumulationRule;
+
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -11,7 +13,8 @@ import java.util.Objects;
  * sold and nothing is scored. Pure, no Spring and no repositories. The timeframes are whatever the
  * caller passes: a <b>context</b> (e.g. H4), a <b>window</b> (e.g. H1) and an <b>entry</b> (e.g. M5).
  *
- * <p>Rules, every one evaluated on closed candles only:
+ * <p>The rule itself lives in {@link AccumulationRule}, shared with the live dry run. Rules, every one evaluated on
+ * closed candles only:
  * <ul>
  *     <li><b>accumulation cycle (context)</b> — starts on a context close with {@code wt1 < contextBelow}
  *     in a falling wave ({@code wt1 < wt2}); ends {@code contextBarsAfterTrough} context closes after
@@ -88,6 +91,7 @@ public final class MomentumAccumulationSimulator {
         this.config = config;
     }
 
+    /** Replays the three series through {@link AccumulationRule} — the same rule the live dry run uses. */
     public Result run(List<Bar> entry, List<Bar> window, List<Bar> context) {
         List<Event> events = new ArrayList<>(entry.size() + window.size() + context.size());
         entry.forEach(b -> events.add(new Event(Layer.ENTRY, b)));
@@ -95,122 +99,31 @@ public final class MomentumAccumulationSimulator {
         context.forEach(b -> events.add(new Event(Layer.CONTEXT, b)));
         events.sort(Comparator.comparing((Event e) -> e.bar().closeTime()).thenComparing(Event::layer));
 
-        Run run = new Run();
+        AccumulationRule rule = new AccumulationRule(new AccumulationRule.Config(config.contextBelow(),
+                config.windowBelow(), config.minDropPct(), config.contextBarsAfterTrough()));
         for (Event e : events) {
+            AccumulationRule.Bar bar = toRule(e.bar());
             switch (e.layer()) {
-                case ENTRY -> run.onEntry(e.bar());
-                case WINDOW -> run.onWindow(e.bar());
-                case CONTEXT -> run.onContext(e.bar());
+                case ENTRY -> rule.onEntry(bar);
+                case WINDOW -> rule.onWindow(bar);
+                case CONTEXT -> rule.onContext(bar);
             }
         }
-        run.closeOpenCycle();
-        return new Result(List.copyOf(run.cycles));
+        return new Result(rule.cycles().stream().map(MomentumAccumulationSimulator::fromRule).toList());
     }
 
-    /** Mutable state of one pass. */
-    private final class Run {
-        final List<Cycle> cycles = new ArrayList<>();
-
-        // context — the accumulation cycle
-        CycleBuilder cycle;
-        Bar lastContext;
-
-        // window — the buy window
-        Boolean windowFalling;
-        boolean windowOpen;
-        boolean windowBought;
-        Bar lastWindow;
-
-        void onContext(Bar bar) {
-            lastContext = bar;
-            if (cycle != null) {
-                cycle.lowestContextWt1 = Math.min(cycle.lowestContextWt1, bar.wt1());
-                if (cycle.contextTrough == null && bar.crossUp()) {
-                    cycle.contextTrough = bar.closeTime();
-                    cycle.barsAfterTrough = 0;
-                } else if (cycle.contextTrough != null) {
-                    cycle.barsAfterTrough++;
-                }
-                if (cycle.contextTrough != null && cycle.barsAfterTrough >= config.contextBarsAfterTrough()) {
-                    cycles.add(cycle.build(bar.closeTime()));
-                    cycle = null;
-                }
-            }
-            if (cycle == null && bar.wt1() < config.contextBelow() && bar.wt1() < bar.wt2()) {
-                cycle = new CycleBuilder(cycles.size() + 1, bar);
-            }
-        }
-
-        void onWindow(Bar bar) {
-            lastWindow = bar;
-            if (windowFalling == null) {
-                windowFalling = bar.wt1() < bar.wt2();
-            }
-            if (bar.crossUp()) {
-                windowFalling = false;
-                windowOpen = false;
-                return;
-            }
-            if (bar.crossDown()) {
-                windowFalling = true;
-            }
-            if (windowFalling && !windowOpen && bar.wt1() < config.windowBelow()) {
-                windowOpen = true;
-                windowBought = false;
-            }
-        }
-
-        void onEntry(Bar bar) {
-            if (cycle == null) {
-                return;
-            }
-            cycle.high = Math.max(cycle.high, bar.high());
-            cycle.low = Math.min(cycle.low, bar.low());
-            if (!bar.crossUp() || !windowOpen || windowBought) {
-                return;
-            }
-            Double last = cycle.lastBuyPrice();
-            if (last != null && bar.close() > last * (1 - config.minDropPct() / 100)) {
-                return;
-            }
-            windowBought = true;
-            cycle.buys.add(new Buy(cycle.number, cycle.buys.size() + 1, bar.openTime(), bar.closeTime(), bar.close(),
-                    bar.low(), lastContext.wt1(), lastWindow.wt1(), bar.wt1()));
-        }
-
-        void closeOpenCycle() {
-            if (cycle != null) {
-                cycles.add(cycle.build(null));
-            }
-        }
+    private static AccumulationRule.Bar toRule(Bar b) {
+        return new AccumulationRule.Bar(b.openTime().toInstant(), b.closeTime().toInstant(), b.high(), b.low(), b.close(),
+                b.wt1(), b.wt2(), b.crossUp(), b.crossDown());
     }
 
-    private static final class CycleBuilder {
-        final int number;
-        final ZonedDateTime start;
-        final double startContextWt1;
-        double lowestContextWt1;
-        ZonedDateTime contextTrough;
-        int barsAfterTrough;
-        double high = Double.NEGATIVE_INFINITY;
-        double low = Double.POSITIVE_INFINITY;
-        final List<Buy> buys = new ArrayList<>();
+    private static Cycle fromRule(AccumulationRule.Cycle c) {
+        return new Cycle(c.number(), utc(c.start()), utc(c.contextTrough()), utc(c.end()), c.startContextWt1(),
+                c.lowestContextWt1(), c.high(), c.low(), c.signals().stream().map(s -> new Buy(s.cycle(), s.number(),
+                utc(s.barOpen()), utc(s.time()), s.price(), s.low(), s.contextWt1(), s.windowWt1(), s.entryWt1())).toList());
+    }
 
-        CycleBuilder(int number, Bar startBar) {
-            this.number = number;
-            this.start = startBar.closeTime();
-            this.startContextWt1 = startBar.wt1();
-            this.lowestContextWt1 = startBar.wt1();
-        }
-
-        Double lastBuyPrice() {
-            return buys.isEmpty() ? null : buys.getLast().price();
-        }
-
-        Cycle build(ZonedDateTime end) {
-            return new Cycle(number, start, contextTrough, end, startContextWt1, lowestContextWt1,
-                    high == Double.NEGATIVE_INFINITY ? Double.NaN : high,
-                    low == Double.POSITIVE_INFINITY ? Double.NaN : low, List.copyOf(buys));
-        }
+    private static ZonedDateTime utc(java.time.Instant t) {
+        return t == null ? null : t.atZone(java.time.ZoneOffset.UTC);
     }
 }

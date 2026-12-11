@@ -7,6 +7,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import pl.tradeengine.adapter.inbound.CandleCollectionRunner;
+import pl.tradeengine.adapter.outbound.file.JsonFileAccumulationLedgerStore;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidCandleSource;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidCandleStream;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidClient;
@@ -14,6 +15,7 @@ import pl.tradeengine.adapter.outbound.hyperliquid.RequestWeightBudget;
 import pl.tradeengine.application.service.candle.CandleCollectionService;
 import pl.tradeengine.application.service.AlertDispatchService;
 import pl.tradeengine.application.service.SignalSources;
+import pl.tradeengine.application.service.accumulation.AccumulationDryRunService;
 import pl.tradeengine.application.service.WebhookProcessingService;
 import pl.tradeengine.application.service.candle.CandleSignalService;
 import pl.tradeengine.application.service.candle.CompositeClosedCandleListener;
@@ -23,15 +25,19 @@ import pl.tradeengine.application.service.candle.ShadowDivergenceAlerts;
 import pl.tradeengine.application.service.candle.ShadowDivergenceService;
 import pl.tradeengine.application.service.candle.ShadowDivergenceSignals;
 import pl.tradeengine.application.service.pricealert.PriceAlertService;
+import pl.tradeengine.domain.accumulation.AccumulationLedger;
+import pl.tradeengine.domain.accumulation.AccumulationRule;
 import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.candle.Market;
+import pl.tradeengine.domain.port.NotificationPublisher;
 import pl.tradeengine.domain.port.candle.CandleRepository;
 import pl.tradeengine.domain.port.candle.ClosedCandleListener;
 import pl.tradeengine.domain.port.candle.ShadowDivergenceRepository;
 import pl.tradeengine.domain.scenario.DoubleDivergenceScenario;
 
 import java.net.http.HttpClient;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -115,7 +121,9 @@ public class MarketDataConfig {
                                                      WebhookProcessingService webhookProcessingService,
                                                      SignalSources signalSources,
                                                      MarketDataProperties allProperties,
-                                                     PriceAlertService priceAlertService) {
+                                                     PriceAlertService priceAlertService,
+                                                     AccumulationDryRunProperties accumulationDryRun,
+                                                     NotificationPublisher notificationPublisher) {
         MarketDataProperties.Shadow shadow = properties.getShadow();
         List<ClosedCandleListener> listeners = new ArrayList<>();
 
@@ -141,6 +149,9 @@ public class MarketDataConfig {
             log.info("Momentum, cena i FVG ze swiec (HL), FVG W1 {}; webhooki /momentum /price /fvg ignorowane",
                     w1Fvg ? "wlaczone" : "wylaczone");
         }
+        if (accumulationDryRun.isEnabled()) {
+            listeners.add(accumulationDryRun(accumulationDryRun, notificationPublisher));
+        }
         if (listeners.isEmpty()) {
             log.info("Zadnych sygnalow ze swiec — tylko zbieranie i alerty cenowe");
         }
@@ -148,6 +159,34 @@ public class MarketDataConfig {
         // aktualizacji na żywo — patrz candleCollectionRunner.
         listeners.add(priceAlertService.closedCandles());
         return listeners.size() == 1 ? listeners.get(0) : new CompositeClosedCandleListener(listeners);
+    }
+
+    /**
+     * Akumulacja na sucho — nie bean: drugi bean typu {@link ClosedCandleListener} rozjechałby wstrzykiwanie do
+     * {@link CandleCollectionService}. Symbol musi być zbieranym rynkiem, inaczej nic by nie przyszło po cichu.
+     */
+    AccumulationDryRunService accumulationDryRun(AccumulationDryRunProperties p, NotificationPublisher publisher) {
+        boolean collected = markets(properties.getMarkets()).stream().anyMatch(m -> m.symbol().code().equals(p.getSymbol()));
+        if (!collected) {
+            throw new IllegalStateException("accumulation.dry-run.symbol=" + p.getSymbol()
+                    + " nie jest zbieranym rynkiem (market-data.hyperliquid.markets)");
+        }
+        AccumulationDryRunService.Settings settings = new AccumulationDryRunService.Settings(new Symbol(p.getSymbol()),
+                side(p.getBuy()), side(p.getSell()),
+                new AccumulationLedger.Settings(p.getStartCapital(), p.getBuyFraction(), p.getMaxExposure(), p.getCoreFraction()),
+                p.getMaxSignalDelay());
+        log.info("Akumulacja na sucho wlaczona: {} · kupno {}>{}>{} −{}/−{} · sprzedaz {}>{}>{} +{}/+{} · stan w {}",
+                p.getSymbol(), p.getBuy().getContext(), p.getBuy().getWindow(), p.getBuy().getEntry(),
+                p.getBuy().getContextLevel(), p.getBuy().getWindowLevel(), p.getSell().getContext(), p.getSell().getWindow(),
+                p.getSell().getEntry(), p.getSell().getContextLevel(), p.getSell().getWindowLevel(), p.getStateFile());
+        return new AccumulationDryRunService(settings, new JsonFileAccumulationLedgerStore(Path.of(p.getStateFile())),
+                publisher, clock);
+    }
+
+    /** Levels are distances from zero; in the rule both sides wait below −level (selling on mirrored data). */
+    private static AccumulationDryRunService.Side side(AccumulationDryRunProperties.Layers l) {
+        return new AccumulationDryRunService.Side(l.getContext(), l.getWindow(), l.getEntry(),
+                new AccumulationRule.Config(-l.getContextLevel(), -l.getWindowLevel(), l.getMinStepPct(), l.getContextBarsAfterTurn()));
     }
 
     @Bean

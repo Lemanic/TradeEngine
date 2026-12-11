@@ -330,6 +330,41 @@ CandleCollectionService (M5 closed, gap fill, warm-up)  →  PriceAlertService.c
 
 Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** deploying the jar.
 
+### Momentum accumulation dry run (Telegram, no orders)
+
+`accumulation.dry-run.enabled` (on in prod) runs the momentum accumulation strategy researched on branch
+`momentum-accumulation` on live Hyperliquid candles: buy signals H4 > M15 > M5 (wt1 below −60/−50), sell
+signals D1 > M15 > M5 (above +40/+40), a virtual account of 1000 USD sized by
+`docs/momentum-accumulation-leverage-rules.txt` (20% of equity per buy, cap 2x at purchase, core 50% of BTC
+bought never sold), and a Telegram message per buy and sale. **It places no orders.** The plan towards a bot
+on a Hyperliquid sub-account is in `TODO.txt`.
+
+```
+CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → AccumulationDryRunService
+    → AccumulationRule ×2 (buy; sell on mirrored candles) → AccumulationLedger → NotificationPublisher
+                                                          → AccumulationLedgerStore (JSON file)
+```
+
+- **One rule for backtest and live.** `domain/accumulation/AccumulationRule` is the state machine;
+  `backtest/accumulation/MomentumAccumulationSimulator` only replays history through it. Selling is the same
+  rule on mirrored candles (`Bar.mirrored()`: prices 1/p, wt negated, crosses swapped).
+- **Order matters**: at one instant the entry candle must come before window and context — the
+  non-repainting order, and the order `CandleCollectionService` emits (M5, then the timeframes built from it).
+  The warm-up replays the merged histories in that order, so a restart continues the cycle it was in;
+  `AccumulationDryRunServiceTest` cuts the warm-up inside a cycle to pin that (a dry run without the replay
+  fails it).
+- **The account lives in a JSON file** (`state-file`, relative to the working directory, git-ignored), not a
+  table — no schema step before a deploy. A broken file stops the start rather than resetting the account;
+  delete it to start over. The rules' state is never stored: it comes back from the candles.
+- Signals from candles closed longer than `max-signal-delay` ago (a gap filled late) are logged, not acted on.
+- **Not a bean**, like the shadow `DoubleDivergenceScenario`: a second `ClosedCandleListener` bean would break
+  injection into `CandleCollectionService`. Built in `MarketDataConfig`; a symbol that is not a collected
+  market stops the start.
+- `AccumulationDryRunServiceTest` runs on real BTC candles from `data/btc_m5.csv` and is **skipped** where that
+  git-ignored file is missing.
+- Same simplifications as the backtest: no fees, no funding, no liquidation — the 2x variant would have been
+  liquidated in the 2025–26 drawdown, which the rules document spells out.
+
 ## Portfolio module
 
 Hourly snapshots of a crypto portfolio plus a read API for the dashboard. Independent of the
