@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import pl.tradeengine.FakeNotificationPublisher;
 import pl.tradeengine.application.service.accumulation.AccumulationDryRunService;
+import pl.tradeengine.domain.accumulation.AccumulationTrade;
+import pl.tradeengine.domain.port.accumulation.AccumulationTradeRepository;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -17,6 +19,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class AccumulationDryRunWiringTest {
 
+    private static final AccumulationTradeRepository NO_HISTORY = new AccumulationTradeRepository() {
+        @Override
+        public AccumulationTrade save(AccumulationTrade trade) {
+            return trade;
+        }
+
+        @Override
+        public List<AccumulationTrade> findBySymbol(String symbol) {
+            return List.of();
+        }
+    };
+
     @TempDir
     Path dir;
 
@@ -25,7 +39,7 @@ class AccumulationDryRunWiringTest {
         MarketDataConfig config = new MarketDataConfig(properties("ETH", "ETHUSD"));
         AccumulationDryRunProperties dryRun = dryRun("BTCUSD");
 
-        assertThatThrownBy(() -> config.accumulationDryRun(dryRun, new FakeNotificationPublisher()))
+        assertThatThrownBy(() -> config.accumulationDryRun(dryRun, NO_HISTORY, new FakeNotificationPublisher()))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("BTCUSD");
     }
 
@@ -34,7 +48,7 @@ class AccumulationDryRunWiringTest {
         MarketDataConfig config = new MarketDataConfig(properties("BTC", "BTCUSD"));
         AccumulationDryRunProperties dryRun = dryRun("BTCUSD");
 
-        AccumulationDryRunService service = config.accumulationDryRun(dryRun, new FakeNotificationPublisher());
+        AccumulationDryRunService service = config.accumulationDryRun(dryRun, NO_HISTORY, new FakeNotificationPublisher());
 
         assertThat(service).isNotNull();
         assertThat(dryRun.getBuyFraction()).isEqualTo(0.20);

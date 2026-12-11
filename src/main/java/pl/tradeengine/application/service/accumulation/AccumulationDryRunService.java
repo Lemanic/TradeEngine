@@ -4,16 +4,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pl.tradeengine.domain.accumulation.AccumulationLedger;
 import pl.tradeengine.domain.accumulation.AccumulationRule;
+import pl.tradeengine.domain.accumulation.AccumulationTrade;
 import pl.tradeengine.domain.indicator.WaveTrendIndicator;
 import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.Timeframe;
 import pl.tradeengine.domain.model.candle.Candle;
 import pl.tradeengine.domain.port.NotificationPublisher;
 import pl.tradeengine.domain.port.accumulation.AccumulationLedgerStore;
+import pl.tradeengine.domain.port.accumulation.AccumulationTradeRepository;
 import pl.tradeengine.domain.port.candle.ClosedCandleListener;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -42,7 +45,8 @@ import java.util.Set;
  *     order the rule needs. A signal from a candle closed more than {@code maxSignalDelay} ago (a gap filled late) is
  *     logged and not acted on, as a real bot could not have acted on it either.</li>
  *     <li>The account survives restarts through {@link AccumulationLedgerStore}; the rules' state comes back from the
- *     candles.</li>
+ *     candles. Every signal acted on — executed or skipped — is kept as history in {@link AccumulationTradeRepository};
+ *     a failed write is logged and never stops the run.</li>
  * </ul>
  * Not thread-safe: called by the candle collection thread only.
  */
@@ -61,6 +65,7 @@ public class AccumulationDryRunService implements ClosedCandleListener {
 
     private final Settings settings;
     private final AccumulationLedgerStore store;
+    private final AccumulationTradeRepository trades;
     private final NotificationPublisher publisher;
     private final Clock clock;
     private final Set<Timeframe> needed;
@@ -74,10 +79,11 @@ public class AccumulationDryRunService implements ClosedCandleListener {
     private boolean live;
     private double lastPrice = Double.NaN;
 
-    public AccumulationDryRunService(Settings settings, AccumulationLedgerStore store, NotificationPublisher publisher,
-                                     Clock clock) {
+    public AccumulationDryRunService(Settings settings, AccumulationLedgerStore store, AccumulationTradeRepository trades,
+                                     NotificationPublisher publisher, Clock clock) {
         this.settings = settings;
         this.store = store;
+        this.trades = trades;
         this.publisher = publisher;
         this.clock = clock;
         this.needed = EnumSet.of(settings.buy().context(), settings.buy().window(), settings.buy().entry(),
@@ -172,11 +178,33 @@ public class AccumulationDryRunService implements ClosedCandleListener {
             store.save(ledger.state());
         }
         Action action = new Action(buy, signal.time(), price, signal, fill);
+        record(action);
         journal.addLast(action);
         if (journal.size() > JOURNAL_SIZE) {
             journal.removeFirst();
         }
         publisher.send(DryRunMessages.action(settings, action, ledger.state()));
+    }
+
+    private void record(Action a) {
+        AccumulationLedger.Fill f = a.fill();
+        AccumulationLedger.Snapshot after = f.after();
+        double sign = a.buy() ? 1 : -1;   // a sale's wt1 comes from the mirrored rule
+        AccumulationTrade trade = new AccumulationTrade(null, settings.symbol().code(),
+                a.buy() ? AccumulationTrade.Side.BUY : AccumulationTrade.Side.SELL, a.time(), a.signal().cycle(),
+                a.signal().number(), money(a.price()), f.done(), f.done() ? null : f.reason(), money(f.btc()), money(f.usd()),
+                sign * a.signal().contextWt1(), sign * a.signal().windowWt1(), sign * a.signal().entryWt1(),
+                money(after.equity()), money(after.cash()), money(after.btc()), money(after.coreBtc()), after.exposure(),
+                clock.instant());
+        try {
+            trades.save(trade);
+        } catch (RuntimeException e) {
+            log.error("Akumulacja na sucho: nie zapisano historii {} z {}: {}", trade.side(), trade.signalTime(), e.toString(), e);
+        }
+    }
+
+    private static BigDecimal money(double v) {
+        return new BigDecimal(v, MathContext.DECIMAL64).setScale(18, RoundingMode.HALF_UP);
     }
 
     private void replay() {

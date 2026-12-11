@@ -14,12 +14,14 @@ import pl.tradeengine.backtest.accumulation.SignalMirror;
 import pl.tradeengine.backtest.loader.HistoricalCandleLoader;
 import pl.tradeengine.domain.accumulation.AccumulationLedger;
 import pl.tradeengine.domain.accumulation.AccumulationRule;
+import pl.tradeengine.domain.accumulation.AccumulationTrade;
 import pl.tradeengine.domain.indicator.WaveTrendIndicator;
 import pl.tradeengine.domain.model.PriceCandle;
 import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.Timeframe;
 import pl.tradeengine.domain.model.candle.Candle;
 import pl.tradeengine.domain.port.accumulation.AccumulationLedgerStore;
+import pl.tradeengine.domain.port.accumulation.AccumulationTradeRepository;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -38,6 +40,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -64,6 +67,7 @@ class AccumulationDryRunServiceTest {
 
     private final FakeNotificationPublisher publisher = new FakeNotificationPublisher();
     private final InMemoryStore store = new InMemoryStore();
+    private final InMemoryTrades trades = new InMemoryTrades();
     private final MutableClock clock = new MutableClock(FROM);
     private AccumulationDryRunService service;
 
@@ -84,7 +88,7 @@ class AccumulationDryRunServiceTest {
     @BeforeEach
     void setUp() {
         assumeTrue(candles != null, "data/btc_m5.csv is not here (git-ignored) — skipping the real-candle dry run tests");
-        service = new AccumulationDryRunService(SETTINGS, store, publisher, clock);
+        service = new AccumulationDryRunService(SETTINGS, store, trades, publisher, clock);
     }
 
     @Test
@@ -149,13 +153,58 @@ class AccumulationDryRunServiceTest {
         assertThat(afterRun.buys()).isPositive();
 
         FakeNotificationPublisher next = new FakeNotificationPublisher();
-        AccumulationDryRunService restarted = new AccumulationDryRunService(SETTINGS, store, next, clock);
+        AccumulationDryRunService restarted = new AccumulationDryRunService(SETTINGS, store, trades, next, clock);
         for (Timeframe tf : TFS) {
             restarted.warmUp(BTC, tf, candles.get(tf));
         }
 
         assertThat(restarted.ledger().orElseThrow().state()).isEqualTo(afterRun);
         assertThat(next.sent()).singleElement().asString().contains("wznowione");
+    }
+
+    @Test
+    void everySignalIsKeptAsHistoryWithTheAccountAfterIt() {
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        assertThat(trades.saved).hasSameSizeAs(service.journal());
+        AccumulationLedger.State end = store.saved.orElseThrow();
+        assertThat(trades.saved.stream().filter(t -> t.side() == AccumulationTrade.Side.BUY && t.executed())).hasSize(end.buys());
+        assertThat(trades.saved.stream().filter(t -> t.side() == AccumulationTrade.Side.SELL && t.executed())).hasSize(end.sells());
+        assertThat(trades.saved).allSatisfy(t -> {
+            assertThat(t.symbol()).isEqualTo("BTCUSD");
+            if (t.executed()) {
+                assertThat(t.skipReason()).isNull();
+            } else {
+                assertThat(t.skipReason()).isNotBlank();
+            }
+        });
+        // A sale carries the real sign of wt1 (positive, above the +40 level), not the mirrored one.
+        assertThat(trades.saved.stream().filter(t -> t.side() == AccumulationTrade.Side.SELL))
+                .allSatisfy(t -> assertThat(t.contextWt1()).isGreaterThan(40));
+        AccumulationTrade last = trades.saved.getLast();
+        assertThat(last.btcAfter().doubleValue()).isCloseTo(end.btc(), within(1e-12));
+    }
+
+    @Test
+    void aFailingHistoryWriteNeverStopsTheRun() {
+        AccumulationDryRunService flaky = new AccumulationDryRunService(SETTINGS, store, new AccumulationTradeRepository() {
+            @Override
+            public AccumulationTrade save(AccumulationTrade trade) {
+                throw new IllegalStateException("database down");
+            }
+
+            @Override
+            public List<AccumulationTrade> findBySymbol(String symbol) {
+                return List.of();
+            }
+        }, publisher, clock);
+        service = flaky;
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        assertThat(flaky.journal()).isNotEmpty();
+        assertThat(store.saved.orElseThrow().buys()).isPositive();
     }
 
     @Test
@@ -255,6 +304,22 @@ class AccumulationDryRunServiceTest {
         @Override
         public void save(AccumulationLedger.State state) {
             saved = Optional.of(state);
+        }
+    }
+
+    private static final class InMemoryTrades implements AccumulationTradeRepository {
+        final List<AccumulationTrade> saved = new ArrayList<>();
+
+        @Override
+        public AccumulationTrade save(AccumulationTrade trade) {
+            AccumulationTrade stored = trade.withId((long) saved.size() + 1);
+            saved.add(stored);
+            return stored;
+        }
+
+        @Override
+        public List<AccumulationTrade> findBySymbol(String symbol) {
+            return saved.stream().filter(t -> t.symbol().equals(symbol)).toList();
         }
     }
 

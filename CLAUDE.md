@@ -343,6 +343,7 @@ on a Hyperliquid sub-account is in `TODO.txt`.
 CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → AccumulationDryRunService
     → AccumulationRule ×2 (buy; sell on mirrored candles) → AccumulationLedger → NotificationPublisher
                                                           → AccumulationLedgerStore (JSON file)
+                                                          → AccumulationTradeRepository (table)
 ```
 
 - **One rule for backtest and live.** `domain/accumulation/AccumulationRule` is the state machine;
@@ -353,9 +354,12 @@ CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → Accumulat
   The warm-up replays the merged histories in that order, so a restart continues the cycle it was in;
   `AccumulationDryRunServiceTest` cuts the warm-up inside a cycle to pin that (a dry run without the replay
   fails it).
-- **The account lives in a JSON file** (`state-file`, relative to the working directory, git-ignored), not a
-  table — no schema step before a deploy. A broken file stops the start rather than resetting the account;
-  delete it to start over. The rules' state is never stored: it comes back from the candles.
+- **The account lives in a JSON file** (`state-file`, relative to the working directory, git-ignored). A broken
+  file stops the start rather than resetting the account; delete it to start over. The rules' state is never
+  stored: it comes back from the candles.
+- **History goes to the table `accumulation_dry_run_trade`**: every signal acted on, executed or skipped (cap
+  full, nothing above the core) with its reason, plus the account after it. A sale's wt1 is stored with its
+  real sign. A failed write is logged and never stops the run — the JSON file, not the table, is the account.
 - Signals from candles closed longer than `max-signal-delay` ago (a gap filled late) are logged, not acted on.
 - **Not a bean**, like the shadow `DoubleDivergenceScenario`: a second `ClosedCandleListener` bean would break
   injection into `CandleCollectionService`. Built in `MarketDataConfig`; a symbol that is not a collected
@@ -364,6 +368,9 @@ CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → Accumulat
   git-ignored file is missing.
 - Same simplifications as the backtest: no fees, no funding, no liquidation — the 2x variant would have been
   liquidated in the 2025–26 drawdown, which the rules document spells out.
+
+Prod runs `ddl-auto: validate` and the entity is scanned whether the flag is on or off, so run
+`sql/accumulation_dry_run_trade_schema.sql` **before** deploying the jar.
 
 ## Portfolio module
 

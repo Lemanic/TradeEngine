@@ -31,6 +31,7 @@ import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.candle.Market;
 import pl.tradeengine.domain.port.NotificationPublisher;
+import pl.tradeengine.domain.port.accumulation.AccumulationTradeRepository;
 import pl.tradeengine.domain.port.candle.CandleRepository;
 import pl.tradeengine.domain.port.candle.ClosedCandleListener;
 import pl.tradeengine.domain.port.candle.ShadowDivergenceRepository;
@@ -123,6 +124,7 @@ public class MarketDataConfig {
                                                      MarketDataProperties allProperties,
                                                      PriceAlertService priceAlertService,
                                                      AccumulationDryRunProperties accumulationDryRun,
+                                                     AccumulationTradeRepository accumulationTrades,
                                                      NotificationPublisher notificationPublisher) {
         MarketDataProperties.Shadow shadow = properties.getShadow();
         List<ClosedCandleListener> listeners = new ArrayList<>();
@@ -150,7 +152,7 @@ public class MarketDataConfig {
                     w1Fvg ? "wlaczone" : "wylaczone");
         }
         if (accumulationDryRun.isEnabled()) {
-            listeners.add(accumulationDryRun(accumulationDryRun, notificationPublisher));
+            listeners.add(accumulationDryRun(accumulationDryRun, accumulationTrades, notificationPublisher));
         }
         if (listeners.isEmpty()) {
             log.info("Zadnych sygnalow ze swiec — tylko zbieranie i alerty cenowe");
@@ -165,7 +167,8 @@ public class MarketDataConfig {
      * Akumulacja na sucho — nie bean: drugi bean typu {@link ClosedCandleListener} rozjechałby wstrzykiwanie do
      * {@link CandleCollectionService}. Symbol musi być zbieranym rynkiem, inaczej nic by nie przyszło po cichu.
      */
-    AccumulationDryRunService accumulationDryRun(AccumulationDryRunProperties p, NotificationPublisher publisher) {
+    AccumulationDryRunService accumulationDryRun(AccumulationDryRunProperties p, AccumulationTradeRepository trades,
+                                                 NotificationPublisher publisher) {
         boolean collected = markets(properties.getMarkets()).stream().anyMatch(m -> m.symbol().code().equals(p.getSymbol()));
         if (!collected) {
             throw new IllegalStateException("accumulation.dry-run.symbol=" + p.getSymbol()
@@ -180,7 +183,7 @@ public class MarketDataConfig {
                 p.getBuy().getContextLevel(), p.getBuy().getWindowLevel(), p.getSell().getContext(), p.getSell().getWindow(),
                 p.getSell().getEntry(), p.getSell().getContextLevel(), p.getSell().getWindowLevel(), p.getStateFile());
         return new AccumulationDryRunService(settings, new JsonFileAccumulationLedgerStore(Path.of(p.getStateFile())),
-                publisher, clock);
+                trades, publisher, clock);
     }
 
     /** Levels are distances from zero; in the rule both sides wait below −level (selling on mirrored data). */
