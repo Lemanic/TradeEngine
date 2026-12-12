@@ -389,6 +389,15 @@ albo 1 238–1 429 (B), czyli trochę lepiej niż hold: nic nie tracimy, ale te�
 | Stop pod dnem | Zamyka pozycję przed likwidacją, strata znana z góry | np. zamknięcie dnia 5–10% pod dnem | Bez niego przebicie dna = −100% |
 | Minimalne zlecenie | Limit Hyperliquid | 10 USD | Mniejsze zakupy pomijać |
 
+#### Rekomendacja (2026-12-12)
+
+Plan B: 500 USD teraz, 500 USD dopłaty przy 35k, założone dno 20k, strata na dnie −50%, stop pod dnem.
+- **Limit 3x**, jeśli wierzysz w dno 20k: 0,085 BTC (3,5× hold), likwidacja przy 13,9k, przy 16k zostaje 181 USD.
+- **Limit 2x**, jeśli chcesz przeżyć nawet 12k: 0,062 BTC (2,5× hold), likwidacja przy 11k, przy 12k zostaje 52 USD.
+
+To dalej model, nie backtest na historii. Przed prawdziwymi pieniędzmi ta reguła wielkości zakupu powinna przejść
+przez wersję na sucho (część 6).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
