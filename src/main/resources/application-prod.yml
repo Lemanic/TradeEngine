@@ -289,3 +289,5 @@ accumulation:
     enabled: true
     symbol: BTCUSD
     state-file: accumulation-dry-run.json
+    # Wirtualny kapitał startowy, czytany tylko przy zakładaniu konta (brak pliku state-file).
+    start-capital: 500

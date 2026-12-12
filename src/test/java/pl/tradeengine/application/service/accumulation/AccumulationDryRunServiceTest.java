@@ -54,6 +54,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class AccumulationDryRunServiceTest {
 
     private static final Path DATA = Path.of("data/btc_m5.csv");
+    private static final java.util.Locale PL = java.util.Locale.forLanguageTag("pl-PL");
     private static final Symbol BTC = new Symbol("BTCUSD");
     private static final Instant FROM = Instant.parse("2025-06-01T00:00:00Z");
     private static final Instant TO = Instant.parse("2025-12-01T00:00:00Z");
@@ -143,9 +144,36 @@ class AccumulationDryRunServiceTest {
         playLiveFrom(SPLIT, Duration.ofSeconds(10));
 
         assertThat(publisher.sent()).hasSize(1 + service.journal().size() + service.zones().size());
-        assertThat(publisher.sent()).anyMatch(m -> m.contains("KUP (na sucho)") && m.contains("20% kapitału")
+        assertThat(publisher.sent()).anyMatch(m -> m.contains("KUP (na sucho)") && m.contains("· 20,0% kapitału\n")
                 && m.contains("konto: kapitał"));
         assertThat(publisher.sent()).anyMatch(m -> m.contains("SPRZEDAJ (na sucho)"));
+    }
+
+    @Test
+    void everyTradeMessageShowsItsRealShareAndATrimmedBuySaysSo() {
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        List<String> sent = publisher.sent();
+        List<Action> done = service.journal().stream().filter(a -> a.fill().done()).toList();
+        assertThat(done).anyMatch(Action::buy).anyMatch(a -> !a.buy());
+        long trimmed = 0;
+        for (Action a : done) {
+            AccumulationLedger.Snapshot after = a.fill().after();
+            String share = String.format(PL, "%.1f%% kapitału", 100 * a.fill().usd() / after.equity());
+            String head = (a.buy() ? "KUP" : "SPRZEDAJ") + " (na sucho) po " + String.format(PL, "%,.2f", a.price());
+            String message = sent.stream().filter(m -> m.contains(head)).findFirst().orElseThrow();
+            assertThat(message).as(message).contains(share)
+                    .contains(String.format(PL, "core %.6f BTC = %,.2f USD", after.coreBtc(), after.coreBtc() * a.price()));
+            boolean cut = a.buy() && a.fill().usd() < 0.20 * after.equity() - 1e-6;
+            assertThat(message.contains("przycięte do limitu 2,0x, pełna paczka 20,0%")).as(message).isEqualTo(cut);
+            trimmed += cut ? 1 : 0;
+            if (!a.buy()) {
+                double before = after.btc() + a.fill().btc();
+                assertThat(message).contains(String.format(PL, "%.1f%% BTC na koncie", 100 * a.fill().btc() / before));
+            }
+        }
+        assertThat(trimmed).as("buys cut to the 2x cap in this half-year").isPositive();
     }
 
     @Test

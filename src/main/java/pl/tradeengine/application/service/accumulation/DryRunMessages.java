@@ -29,8 +29,14 @@ final class DryRunMessages {
                     a.signal().number(), s.buy().context(), wt(a.signal().contextWt1()), s.buy().window(),
                     wt(a.signal().windowWt1()), s.buy().entry(), wt(a.signal().entryWt1())));
             if (f.done()) {
-                m.append(String.format(PL, "paczka %s USD = %s BTC (%.0f%% kapitału)%n", usd(f.usd()), btc(f.btc()),
-                        s.ledger().buyFraction() * 100));
+                // Equity is the same before and after a buy (no fees), so the share is of the capital it was sized on.
+                double share = f.usd() / after.equity();
+                m.append(String.format(PL, "paczka %s USD = %s BTC · %s kapitału", usd(f.usd()), btc(f.btc()), pct(share)));
+                if (share < s.ledger().buyFraction() - 1e-9) {
+                    m.append(String.format(PL, " (przycięte do limitu %.1fx, pełna paczka %s)", s.ledger().maxExposure(),
+                            pct(s.ledger().buyFraction())));
+                }
+                m.append('\n');
             } else {
                 m.append("pominięty: ").append(f.reason()).append('\n');
             }
@@ -40,7 +46,9 @@ final class DryRunMessages {
                     a.signal().number(), s.sell().context(), wt(-a.signal().contextWt1()), s.sell().window(),
                     wt(-a.signal().windowWt1()), s.sell().entry(), wt(-a.signal().entryWt1())));
             if (f.done()) {
-                m.append(String.format(PL, "sprzedane %s BTC = %s USD (wszystko ponad core)%n", btc(f.btc()), usd(f.usd())));
+                double before = after.btc() + f.btc();
+                m.append(String.format(PL, "sprzedane %s BTC = %s USD · %s kapitału · %s BTC na koncie (wszystko ponad core)%n",
+                        btc(f.btc()), usd(f.usd()), pct(f.usd() / after.equity()), pct(f.btc() / before)));
             } else {
                 m.append("bez sprzedaży: ").append(f.reason()).append('\n');
             }
@@ -99,8 +107,13 @@ final class DryRunMessages {
     }
 
     private static String account(AccumulationLedger.Snapshot a, Settings s) {
-        return String.format(PL, "konto: kapitał %s USD (%+.1f%% od %s) · BTC %s (core %s) · pozycja %s USD · lewar %.2fx · pożyczka %s USD",
-                usd(a.equity()), a.returnPct(), usd(s.ledger().startCapital()), btc(a.btc()), btc(a.coreBtc()),
+        double price = a.btc() > 0 ? a.positionUsd() / a.btc() : Double.NaN;
+        String core = a.coreBtc() > 0 && !Double.isNaN(price)
+                ? String.format(PL, "%s BTC = %s USD, %s kapitału", btc(a.coreBtc()), usd(a.coreBtc() * price),
+                pct(a.coreBtc() * price / a.equity()))
+                : btc(a.coreBtc()) + " BTC";
+        return String.format(PL, "konto: kapitał %s USD (%+.1f%% od %s) · BTC %s · core %s · pozycja %s USD · lewar %.2fx · pożyczka %s USD",
+                usd(a.equity()), a.returnPct(), usd(s.ledger().startCapital()), btc(a.btc()), core,
                 usd(a.positionUsd()), a.exposure(), usd(a.loan()));
     }
 
@@ -115,6 +128,10 @@ final class DryRunMessages {
 
     private static String num(double v) {
         return v == Math.rint(v) ? String.format(PL, "%.0f", v) : String.format(PL, "%s", v);
+    }
+
+    private static String pct(double share) {
+        return String.format(PL, "%.1f%%", share * 100);
     }
 
     private static String usd(double v) {
