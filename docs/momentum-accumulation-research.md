@@ -618,6 +618,38 @@ To zgodne z budową planu (część 3.11): to zakład na głęboki spadek. Start
 okno nie zaczyna się „w środku hossy”, ale jeśli rynek od razu odbije, plan przegra z trzymaniem — tak jak w tych
 oknach. Okna nakładają się i są na Binance, a dopłata i likwidacja liczone na świecach dziennych — to przybliżenie.
 
+### 3.14 Wielkość bazy: 0 / 20 / 30 / 50 / 100% w tych samych 29 oknach (2026-12-12)
+
+Ten sam test co 3.13 (prawdziwe alerty Binance bez filtra, księga wersji na sucho, okna 18 miesięcy), różna tylko
+baza kupowana przy pierwszym alercie. Kapitał planu / trzymanie:
+
+| Baza | Średnio | Mediana | Najgorsze okno | Najlepsze okno | Najbliżej likwidacji |
+| --- | --- | --- | --- | --- | --- |
+| 0% | 0,824 | 0,842 | 0,186 | **1,376** | 1% |
+| **20% (obecnie)** | 0,839 | 0,851 | 0,290 | 1,341 | 2% |
+| **30%** | 0,845 | **0,857** | 0,317 | 1,323 | 3% |
+| **50%** | 0,849 | 0,847 | 0,372 | 1,280 | 5% |
+| 100% | 0,873 | 0,874 | **0,514** | 1,216 | 11% |
+
+Przykładowe okna (kapitał / hold):
+
+| Okno | Co się działo | 0% | 20% | 30% | 50% | 100% |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2020-01 | krach covid, potem hossa | 1,38 | 1,34 | 1,32 | 1,27 | 1,14 |
+| 2022-04 | bessa 2022 | 1,01 | 0,99 | 0,98 | 0,81 | 0,77 |
+| 2020-04 | sama hossa | 0,19 | 0,32 | 0,38 | 0,51 | 0,81 |
+| 2023-10 | sama hossa | 0,37 | 0,47 | 0,52 | 0,61 | 0,85 |
+| 2021-04 | spadek −70%, pod przetrwaniem | 0,57 | 0,57 | 0,57 | 0,57 | 0,58 |
+
+**Wnioski:**
+- Większa baza = wynik bliżej trzymania i mniejszy rozrzut: mniej traci w hossie (najgorsze okno 0,29 → 0,37 przy
+  50%), mniej zyskuje przy głębokim spadku (najlepsze 1,34 → 1,28). Średnio różnice są małe (0,84 → 0,85).
+- **Żadna baza nie bije trzymania średnio** w tych oknach — nawet 100% (0,87), bo pierwszy alert przychodzi zwykle
+  później i wyżej niż start okna, a reszta budżetu dalej czeka na spadek.
+- Większa baza oddala likwidację (budżet do dna jest liczony z bazą), w najgorszym oknie 2% → 5% przy 50%.
+- **30%** to najlepsza mediana przy niemal tej samej szansie na duży zysk przy spadku; **50%** to wyraźnie mniejsza
+  strata w hossie kosztem ~3–5 pkt w głębokim spadku (i −18 pkt w bessie 2022-04).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -757,6 +789,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Filtry na planie ze strefą, okna 18 mies. (3.13) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest` |
+| Wielkość bazy w tych samych oknach (3.14) | to samo z `-Dexec.args=base` |
 | Filtry: bias wt1 i odstępy (3.12) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationFilterBacktest` (~5 min, dane `data/binance/btcusdt_m5.csv`) |
 | Strefa 30–40k, przetrwanie 20k (3.11) | `cd scripts/accumulation && python3 zone_plan.py` |
 | Wybrany plan B, limit 3x, stopy (3.10) | `cd scripts/accumulation && python3 plan_b_3x.py` |

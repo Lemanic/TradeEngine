@@ -27,8 +27,10 @@ import java.util.function.Function;
  * the price at the start of each window: zone end −40%, survival floor −60%, top-up at −30% (50k → 30k / 20k / 35k).
  * Windows start every quarter and run 18 months. Daily: funding, liquidation at the low, top-up at the close; alerts
  * in time order in between. Compared with holding: 500 USD at the start, 500 more where the plan's top-up comes.
+ * With the argument {@code base} it compares base positions (0 / 20 / 30 / 50 / 100%) on the unfiltered alerts
+ * instead (part 3.14).
  *
- * <pre>MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest</pre>
+ * <pre>MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest [-Dexec.args=base]</pre>
  */
 public class AccumulationZoneFilterBacktest {
 
@@ -40,15 +42,27 @@ public class AccumulationZoneFilterBacktest {
                    boolean liquidated, double minLiqDistance, boolean toppedUp) {}
 
     public static void main(String[] args) throws Exception {
-        Path file = Path.of(args.length > 0 ? args[0] : "data/binance/btcusdt_m5.csv");
+        boolean baseMode = Arrays.asList(args).contains("base");
+        Path file = Path.of(Arrays.stream(args).filter(a -> a.endsWith(".csv")).findFirst().orElse("data/binance/btcusdt_m5.csv"));
         AccumulationFilterBacktest.Data data = AccumulationFilterBacktest.load(file);
         List<Bar> d1 = data.bars().get(Timeframe.D1);
         List<Alert> sales = sales(data);
-        String[] names = {"baza", "D1 < -25", "H12 < -25"};
-        List<List<Alert>> alerts = List.of(
-                merge(buys(data, null), sales),
-                merge(buys(data, AccumulationFilterBacktest.bias(data.bars().get(Timeframe.D1), -25, true, 1)), sales),
-                merge(buys(data, AccumulationFilterBacktest.bias(data.bars().get(Timeframe.H12), -25, true, 1)), sales));
+        String[] names;
+        List<List<Alert>> alerts;
+        double[] bases;
+        if (baseMode) {
+            names = new String[]{"baza 20%", "baza 0%", "baza 30%", "baza 50%", "baza 100%"};
+            bases = new double[]{0.2, 0, 0.3, 0.5, 1.0};
+            List<Alert> plain = merge(buys(data, null), sales);
+            alerts = List.of(plain, plain, plain, plain, plain);
+        } else {
+            names = new String[]{"baza", "D1 < -25", "H12 < -25"};
+            bases = new double[]{0.2, 0.2, 0.2};
+            alerts = List.of(
+                    merge(buys(data, null), sales),
+                    merge(buys(data, AccumulationFilterBacktest.bias(data.bars().get(Timeframe.D1), -25, true, 1)), sales),
+                    merge(buys(data, AccumulationFilterBacktest.bias(data.bars().get(Timeframe.H12), -25, true, 1)), sales));
+        }
 
         System.out.printf("%-8s %-7s | %s%n", "start", "cena", String.join(" | ",
                 Arrays.stream(names).map(n -> String.format("%-44s", n + ": BTC  kapitał/hold  zakupy  maxDD  likw.")).toList()));
@@ -56,6 +70,8 @@ public class AccumulationZoneFilterBacktest {
         List<double[]> btcs = new ArrayList<>();
         int[] wins = new int[names.length];
         int[] liquidations = new int[names.length];
+        double[] closestLiq = new double[names.length];
+        Arrays.fill(closestLiq, 1);
         for (LocalDate start = LocalDate.of(2018, 4, 1); !start.plusMonths(MONTHS).isAfter(LocalDate.of(2026, 11, 1));
              start = start.plusMonths(3)) {
             Instant from = start.atStartOfDay(ZoneOffset.UTC).toInstant();
@@ -65,10 +81,11 @@ public class AccumulationZoneFilterBacktest {
             double[] ratio = new double[names.length];
             double[] btc = new double[names.length];
             for (int v = 0; v < names.length; v++) {
-                Outcome o = run(d1, alerts.get(v), from, to, startPrice);
+                Outcome o = run(d1, alerts.get(v), from, to, startPrice, bases[v]);
                 ratio[v] = o.equity() / o.hold();
                 btc[v] = o.btc();
                 liquidations[v] += o.liquidated() ? 1 : 0;
+                closestLiq[v] = Math.min(closestLiq[v], o.liquidated() ? 0 : o.minLiqDistance());
                 line.append(String.format(Locale.ROOT, " | %.4f  %5.0f/%5.0f (%4.2f)  %2d  %3.0f%%  %s",
                         o.btc(), o.equity(), o.hold(), ratio[v], o.buys(), o.maxDrawdown() * 100,
                         o.liquidated() ? "TAK" : (o.minLiqDistance() < 1 ? String.format(Locale.ROOT, "%2.0f%%", o.minLiqDistance() * 100) : " - ")));
@@ -85,9 +102,9 @@ public class AccumulationZoneFilterBacktest {
             final int i = v;
             double[] r = ratios.stream().mapToDouble(a -> a[i]).sorted().toArray();
             double meanBtcVsBase = btcs.stream().mapToDouble(a -> a[i] / a[0]).average().orElse(Double.NaN);
-            System.out.printf(Locale.ROOT, "%-10s kapitał/hold: średnio %.3f, mediana %.3f, najgorzej %.3f · BTC vs baza %.3f · lepszy od bazy w %d z %d okien · likwidacje %d%n",
-                    names[v], Arrays.stream(r).average().orElse(Double.NaN), r[r.length / 2], r[0], meanBtcVsBase,
-                    wins[v], r.length, liquidations[v]);
+            System.out.printf(Locale.ROOT, "%-10s kapitał/hold: średnio %.3f, mediana %.3f, najgorzej %.3f, najlepiej %.3f · BTC vs pierwszy %.3f · lepszy od pierwszego w %d z %d okien · likwidacje %d · najbliżej likwidacji %.0f%%%n",
+                    names[v], Arrays.stream(r).average().orElse(Double.NaN), r[r.length / 2], r[0], r[r.length - 1],
+                    meanBtcVsBase, wins[v], r.length, liquidations[v], closestLiq[v] * 100);
         }
     }
 
@@ -111,8 +128,8 @@ public class AccumulationZoneFilterBacktest {
         return all;
     }
 
-    static Outcome run(List<Bar> d1, List<Alert> alerts, Instant from, Instant to, double start) {
-        AccumulationLedger.Settings plan = new AccumulationLedger.Settings(500, start * 0.4, start * 0.6, 0.7, 2.0, 0.2,
+    static Outcome run(List<Bar> d1, List<Alert> alerts, Instant from, Instant to, double start, double base) {
+        AccumulationLedger.Settings plan = new AccumulationLedger.Settings(500, start * 0.4, start * 0.6, 0.7, 2.0, base,
                 2.5, 0.1095, 30, 0.0125, 10, List.of(new AccumulationLedger.TopUp(start * 0.7, 500)),
                 AccumulationLedger.SellMode.REPAY_LOAN);
         AccumulationLedger ledger = new AccumulationLedger(plan, AccumulationLedger.State.start(500, from));
