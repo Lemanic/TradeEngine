@@ -1,0 +1,324 @@
+package pl.tradeengine.application.service.accumulation;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import pl.tradeengine.domain.accumulation.AccumulationLedger;
+import pl.tradeengine.domain.accumulation.AccumulationRule;
+import pl.tradeengine.domain.accumulation.AccumulationTrade;
+import pl.tradeengine.domain.indicator.WaveTrendIndicator;
+import pl.tradeengine.domain.model.Symbol;
+import pl.tradeengine.domain.model.Timeframe;
+import pl.tradeengine.domain.model.candle.Candle;
+import pl.tradeengine.domain.port.NotificationPublisher;
+import pl.tradeengine.domain.port.accumulation.AccumulationLedgerStore;
+import pl.tradeengine.domain.port.accumulation.AccumulationTradeRepository;
+import pl.tradeengine.domain.port.candle.ClosedCandleListener;
+
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * The momentum accumulation run dry on live candles: the buy rule (e.g. H4 &gt; M15 &gt; M5 below −60/−50) and the sell
+ * rule (its mirror, e.g. D1 &gt; M15 &gt; M5 above +40/+40) drive a virtual {@link AccumulationLedger}; every buy and
+ * sale goes to Telegram with the account after it. No orders — the point is to see that live signals match the
+ * backtest before any money is involved.
+ *
+ * <ul>
+ *     <li><b>Warm-up</b> builds state and emits nothing: the histories of the needed timeframes are merged in time order
+ *     (entry before window before context at the same instant) and replayed through both rules, so a restart picks up
+ *     the cycle and window it was in.</li>
+ *     <li><b>Live</b>: candles arrive M5 first, then the timeframes built from it at the same instant — exactly the
+ *     order the rule needs. A signal from a candle closed more than {@code maxSignalDelay} ago (a gap filled late) is
+ *     logged and not acted on, as a real bot could not have acted on it either.</li>
+ *     <li><b>Zones</b>: a cycle opening or closing on a context close sends its own message (the buy zone on e.g. H4,
+ *     the sell zone on D1), after the trades of that instant — a buy at the closing candle still belongs to the
+ *     cycle. The same staleness rule applies; the warm-up announces nothing, the start message says whether a cycle
+ *     is running.</li>
+ *     <li>The account survives restarts through {@link AccumulationLedgerStore}; the rules' state comes back from the
+ *     candles. Every signal acted on — executed or skipped — is kept as history in {@link AccumulationTradeRepository};
+ *     a failed write is logged and never stops the run.</li>
+ * </ul>
+ * Not thread-safe: called by the candle collection thread only.
+ */
+public class AccumulationDryRunService implements ClosedCandleListener {
+
+    private static final Logger log = LoggerFactory.getLogger(AccumulationDryRunService.class);
+    private static final int JOURNAL_SIZE = 500;
+
+    /** One side of the rule; for selling the {@code config} is in mirrored terms (levels negative). */
+    public record Side(Timeframe context, Timeframe window, Timeframe entry, AccumulationRule.Config config) {}
+
+    public record Settings(Symbol symbol, Side buy, Side sell, AccumulationLedger.Settings ledger, Duration maxSignalDelay) {}
+
+    /** A signal and what the ledger did with it. {@code price} is real for both sides. */
+    public record Action(boolean buy, Instant time, double price, AccumulationRule.Signal signal, AccumulationLedger.Fill fill) {}
+
+    /**
+     * A buy ({@code buy}) or sell zone that opened or closed at the close of a context candle. {@code price} is that
+     * candle's real close; {@code cycle} is as the rule sees it, i.e. mirrored for a sell zone.
+     */
+    public record Zone(boolean buy, boolean opened, Instant time, double price, AccumulationRule.Cycle cycle) {}
+
+    private final Settings settings;
+    private final AccumulationLedgerStore store;
+    private final AccumulationTradeRepository trades;
+    private final NotificationPublisher publisher;
+    private final Clock clock;
+    private final Set<Timeframe> needed;
+    private final AccumulationRule buyRule;
+    private final AccumulationRule sellRule;
+    private final Map<Timeframe, WaveTrendIndicator> waveTrends = new EnumMap<>(Timeframe.class);
+    private final Map<Timeframe, Instant> lastOpen = new EnumMap<>(Timeframe.class);
+    private final Map<Timeframe, List<TimedBar>> warmUpBars = new EnumMap<>(Timeframe.class);
+    private final Deque<Action> journal = new ArrayDeque<>();
+    private final Deque<Zone> zones = new ArrayDeque<>();
+    private AccumulationLedger ledger;
+    private boolean live;
+    private double lastPrice = Double.NaN;
+
+    public AccumulationDryRunService(Settings settings, AccumulationLedgerStore store, AccumulationTradeRepository trades,
+                                     NotificationPublisher publisher, Clock clock) {
+        this.settings = settings;
+        this.store = store;
+        this.trades = trades;
+        this.publisher = publisher;
+        this.clock = clock;
+        this.needed = EnumSet.of(settings.buy().context(), settings.buy().window(), settings.buy().entry(),
+                settings.sell().context(), settings.sell().window(), settings.sell().entry());
+        this.buyRule = new AccumulationRule(settings.buy().config());
+        this.sellRule = new AccumulationRule(settings.sell().config());
+        needed.forEach(tf -> waveTrends.put(tf, new WaveTrendIndicator(9, 12, 3)));
+    }
+
+    @Override
+    public void warmUp(Symbol symbol, Timeframe timeframe, List<Candle> history) {
+        if (live || !settings.symbol().equals(symbol) || !needed.contains(timeframe)) {
+            return;
+        }
+        List<TimedBar> bars = new ArrayList<>();
+        for (Candle c : history) {
+            AccumulationRule.Bar bar = advance(c);
+            if (bar != null) {
+                bars.add(new TimedBar(timeframe, bar));
+            }
+        }
+        warmUpBars.put(timeframe, bars);
+        if (warmUpBars.keySet().containsAll(needed)) {
+            replay();
+            goLive("po rozgrzewce");
+        }
+    }
+
+    @Override
+    public void onClosed(Candle candle) {
+        if (!settings.symbol().equals(candle.symbol()) || !needed.contains(candle.timeframe())) {
+            return;
+        }
+        if (!live) {
+            // No (complete) warm-up came — start anyway, the indicators warm up on the fly.
+            log.warn("Akumulacja na sucho: brak pełnej rozgrzewki ({} z {} interwałów), start na zimno",
+                    warmUpBars.size(), needed.size());
+            replay();
+            goLive("bez pełnej rozgrzewki");
+        }
+        AccumulationRule.Bar bar = advance(candle);
+        if (bar == null) {
+            return;
+        }
+        Timeframe tf = candle.timeframe();
+        if (tf == settings.buy().entry()) {
+            lastPrice = bar.close();
+        }
+        Optional<AccumulationRule.Signal> sale = tf == settings.sell().entry() ? sellRule.onEntry(bar.mirrored()) : Optional.empty();
+        Optional<AccumulationRule.Signal> purchase = tf == settings.buy().entry() ? buyRule.onEntry(bar) : Optional.empty();
+        if (tf == settings.buy().window()) {
+            buyRule.onWindow(bar);
+        }
+        if (tf == settings.sell().window()) {
+            sellRule.onWindow(bar.mirrored());
+        }
+        List<Zone> changed = new ArrayList<>();
+        if (tf == settings.buy().context()) {
+            Marks before = Marks.of(buyRule);
+            buyRule.onContext(bar);
+            changed.addAll(zoneChanges(true, buyRule, before, bar));
+        }
+        if (tf == settings.sell().context()) {
+            Marks before = Marks.of(sellRule);
+            sellRule.onContext(bar.mirrored());
+            changed.addAll(zoneChanges(false, sellRule, before, bar));
+        }
+        // At the same instant the sale goes first: its dollars are then there for the buy. Zones after both — a buy at
+        // the candle that closes a cycle still belongs to that cycle.
+        sale.ifPresent(s -> act(false, s, candle));
+        purchase.ifPresent(s -> act(true, s, candle));
+        changed.forEach(z -> announce(z, candle));
+    }
+
+    /** The latest zone openings and closings announced, oldest first. */
+    public List<Zone> zones() {
+        return List.copyOf(zones);
+    }
+
+    /** The latest actions, oldest first — for tests and a future status command. */
+    public List<Action> journal() {
+        return List.copyOf(journal);
+    }
+
+    public Optional<AccumulationLedger> ledger() {
+        return Optional.ofNullable(ledger);
+    }
+
+    /** {@code (high + low + close) / 3} at 16 significant digits — not {@code PriceCandleUtils.hlc3}, which rounds. */
+    public static BigDecimal hlc3(Candle c) {
+        return c.high().add(c.low()).add(c.close()).divide(BigDecimal.valueOf(3), MathContext.DECIMAL64);
+    }
+
+    private void act(boolean buy, AccumulationRule.Signal signal, Candle candle) {
+        Duration late = Duration.between(candle.closeTime(), clock.instant());
+        double price = buy ? signal.price() : 1 / signal.price();
+        if (late.compareTo(settings.maxSignalDelay()) > 0) {
+            log.info("Akumulacja na sucho: {} {} z {} pominięta — świeca zamknięta {} temu", buy ? "zakup" : "sprzedaż",
+                    price, signal.time(), late);
+            return;
+        }
+        AccumulationLedger.Fill fill = buy ? ledger.buy(price, signal.time()) : ledger.sell(price, signal.time());
+        if (fill.done()) {
+            store.save(ledger.state());
+        }
+        Action action = new Action(buy, signal.time(), price, signal, fill);
+        record(action);
+        journal.addLast(action);
+        if (journal.size() > JOURNAL_SIZE) {
+            journal.removeFirst();
+        }
+        publisher.send(DryRunMessages.action(settings, action, ledger.state()));
+    }
+
+    /** A closed cycle first, then an opened one: a single context close can do both. */
+    private static List<Zone> zoneChanges(boolean buy, AccumulationRule rule, Marks before, AccumulationRule.Bar bar) {
+        List<Zone> changed = new ArrayList<>();
+        rule.lastFinished().filter(c -> c.number() != before.finished())
+                .ifPresent(c -> changed.add(new Zone(buy, false, bar.closeTime(), bar.close(), c)));
+        rule.current().filter(c -> c.number() != before.running())
+                .ifPresent(c -> changed.add(new Zone(buy, true, bar.closeTime(), bar.close(), c)));
+        return changed;
+    }
+
+    private void announce(Zone zone, Candle candle) {
+        Duration late = Duration.between(candle.closeTime(), clock.instant());
+        if (late.compareTo(settings.maxSignalDelay()) > 0) {
+            log.info("Akumulacja na sucho: {} strefy {} (cykl {}) z {} bez wiadomości — świeca zamknięta {} temu",
+                    zone.opened() ? "otwarcie" : "zamknięcie", zone.buy() ? "zakupu" : "sprzedaży", zone.cycle().number(),
+                    zone.time(), late);
+            return;
+        }
+        zones.addLast(zone);
+        if (zones.size() > JOURNAL_SIZE) {
+            zones.removeFirst();
+        }
+        publisher.send(DryRunMessages.zone(settings, zone, ledger.snapshot(zone.price())));
+    }
+
+    private void record(Action a) {
+        AccumulationLedger.Fill f = a.fill();
+        AccumulationLedger.Snapshot after = f.after();
+        double sign = a.buy() ? 1 : -1;   // a sale's wt1 comes from the mirrored rule
+        AccumulationTrade trade = new AccumulationTrade(null, settings.symbol().code(),
+                a.buy() ? AccumulationTrade.Side.BUY : AccumulationTrade.Side.SELL, a.time(), a.signal().cycle(),
+                a.signal().number(), money(a.price()), f.done(), f.done() ? null : f.reason(), money(f.btc()), money(f.usd()),
+                sign * a.signal().contextWt1(), sign * a.signal().windowWt1(), sign * a.signal().entryWt1(),
+                money(after.equity()), money(after.cash()), money(after.btc()), money(after.coreBtc()), after.exposure(),
+                clock.instant());
+        try {
+            trades.save(trade);
+        } catch (RuntimeException e) {
+            log.error("Akumulacja na sucho: nie zapisano historii {} z {}: {}", trade.side(), trade.signalTime(), e.toString(), e);
+        }
+    }
+
+    private static BigDecimal money(double v) {
+        return new BigDecimal(v, MathContext.DECIMAL64).setScale(18, RoundingMode.HALF_UP);
+    }
+
+    private void replay() {
+        List<TimedBar> all = new ArrayList<>();
+        warmUpBars.values().forEach(all::addAll);
+        all.sort(Comparator.comparing((TimedBar t) -> t.bar().closeTime())
+                .thenComparing(t -> t.timeframe().getDuration()));
+        for (TimedBar t : all) {
+            AccumulationRule.Bar bar = t.bar();
+            Timeframe tf = t.timeframe();
+            if (tf == settings.sell().entry()) {
+                sellRule.onEntry(bar.mirrored());
+            }
+            if (tf == settings.buy().entry()) {
+                buyRule.onEntry(bar);
+                lastPrice = bar.close();
+            }
+            if (tf == settings.buy().window()) {
+                buyRule.onWindow(bar);
+            }
+            if (tf == settings.sell().window()) {
+                sellRule.onWindow(bar.mirrored());
+            }
+            if (tf == settings.buy().context()) {
+                buyRule.onContext(bar);
+            }
+            if (tf == settings.sell().context()) {
+                sellRule.onContext(bar.mirrored());
+            }
+        }
+        warmUpBars.clear();
+    }
+
+    private void goLive(String how) {
+        live = true;
+        boolean fresh = false;
+        Optional<AccumulationLedger.State> saved = store.load();
+        AccumulationLedger.State state = saved.orElse(null);
+        if (state == null) {
+            state = AccumulationLedger.State.start(settings.ledger().startCapital(), clock.instant());
+            store.save(state);
+            fresh = true;
+        }
+        ledger = new AccumulationLedger(settings.ledger(), state);
+        publisher.send(DryRunMessages.started(settings, ledger, lastPrice, fresh, how, buyRule.current(), sellRule.current()));
+    }
+
+    /** WaveTrend on a closed candle; {@code null} for a candle not later than the last one of its timeframe. */
+    private AccumulationRule.Bar advance(Candle c) {
+        Instant previous = lastOpen.get(c.timeframe());
+        if (previous != null && !c.openTime().isAfter(previous)) {
+            return null;
+        }
+        lastOpen.put(c.timeframe(), c.openTime());
+        WaveTrendIndicator.WaveTrendResult w = waveTrends.get(c.timeframe()).next(hlc3(c));
+        return new AccumulationRule.Bar(c.openTime(), c.closeTime(), c.high().doubleValue(), c.low().doubleValue(),
+                c.close().doubleValue(), w.wt1(), w.wt2(), w.crossUp(), w.crossDown());
+    }
+
+    private record TimedBar(Timeframe timeframe, AccumulationRule.Bar bar) {}
+
+    /** Numbers of the running and the last finished cycle, 0 for none. */
+    private record Marks(int running, int finished) {
+        static Marks of(AccumulationRule rule) {
+            return new Marks(rule.current().map(AccumulationRule.Cycle::number).orElse(0),
+                    rule.lastFinished().map(AccumulationRule.Cycle::number).orElse(0));
+        }
+    }
+}

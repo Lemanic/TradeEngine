@@ -38,3 +38,7 @@ build/
 
 ### Świece do backtestów — eksporty z TradingView, regulamin nie pozwala ich publikować ###
 /data/
+
+# Stan wirtualnego konta akumulacji na sucho (AccumulationDryRunProperties.stateFile)
+accumulation-dry-run.json
+accumulation-dry-run.json.tmp

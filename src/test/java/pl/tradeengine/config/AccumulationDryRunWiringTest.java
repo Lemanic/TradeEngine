@@ -1,0 +1,77 @@
+package pl.tradeengine.config;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import pl.tradeengine.FakeNotificationPublisher;
+import pl.tradeengine.application.service.accumulation.AccumulationDryRunService;
+import pl.tradeengine.domain.accumulation.AccumulationTrade;
+import pl.tradeengine.domain.port.accumulation.AccumulationTradeRepository;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * The dry run is built inside {@code MarketDataConfig}, not as a bean (a second {@code ClosedCandleListener} bean would
+ * break injection). Spring tests here run without markets, so the assembly is checked directly.
+ */
+class AccumulationDryRunWiringTest {
+
+    private static final AccumulationTradeRepository NO_HISTORY = new AccumulationTradeRepository() {
+        @Override
+        public AccumulationTrade save(AccumulationTrade trade) {
+            return trade;
+        }
+
+        @Override
+        public List<AccumulationTrade> findBySymbol(String symbol) {
+            return List.of();
+        }
+    };
+
+    @TempDir
+    Path dir;
+
+    @Test
+    void aSymbolThatIsNotCollectedStopsTheStartInsteadOfStayingSilent() {
+        MarketDataConfig config = new MarketDataConfig(properties("ETH", "ETHUSD"));
+        AccumulationDryRunProperties dryRun = dryRun("BTCUSD");
+
+        assertThatThrownBy(() -> config.accumulationDryRun(dryRun, NO_HISTORY, new FakeNotificationPublisher()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("BTCUSD");
+    }
+
+    @Test
+    void buildsTheDryRunForACollectedMarketWithTheDocumentedDefaults() {
+        MarketDataConfig config = new MarketDataConfig(properties("BTC", "BTCUSD"));
+        AccumulationDryRunProperties dryRun = dryRun("BTCUSD");
+
+        AccumulationDryRunService service = config.accumulationDryRun(dryRun, NO_HISTORY, new FakeNotificationPublisher());
+
+        assertThat(service).isNotNull();
+        assertThat(dryRun.getBuyFraction()).isEqualTo(0.20);
+        assertThat(dryRun.getMaxExposure()).isEqualTo(2.0);
+        assertThat(dryRun.getCoreFraction()).isEqualTo(0.50);
+        assertThat(dryRun.getBuy().getContextLevel()).isEqualTo(60);
+        assertThat(dryRun.getSell().getContextLevel()).isEqualTo(40);
+    }
+
+    private AccumulationDryRunProperties dryRun(String symbol) {
+        AccumulationDryRunProperties p = new AccumulationDryRunProperties();
+        p.setEnabled(true);
+        p.setSymbol(symbol);
+        p.setStateFile(dir.resolve("state.json").toString());
+        return p;
+    }
+
+    private static MarketDataProperties properties(String coin, String symbol) {
+        MarketDataProperties.MarketEntry entry = new MarketDataProperties.MarketEntry();
+        entry.setCoin(coin);
+        entry.setSymbol(symbol);
+        MarketDataProperties p = new MarketDataProperties();
+        p.getHyperliquid().setMarkets(List.of(entry));
+        return p;
+    }
+}

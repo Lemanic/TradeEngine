@@ -1,0 +1,121 @@
+AKUMULACJA MOMENTUM Z LEWAREM DO 2x I CORE 50% — REGUŁY
+Zapisane: 2026-12-11 · branch momentum-accumulation
+
+Wariant, który w backteście dał najwyższy wynik na okresie wyboru (2023–2024).
+UWAGA: w spadkach 2025–2026 zostałby zlikwidowany (patrz punkt E i WYNIKI).
+
+
+A. KAPITAŁ I LIMITY
+
+ 1. Start: 1000 USD kapitału, 0 BTC.
+ 2. Kapitał (equity) = wartość posiadanego BTC po bieżącej cenie − pożyczka + gotówka.
+    Wszystkie procenty liczy się od BIEŻĄCEGO kapitału, nie od 1000 USD ze startu.
+ 3. Limit ekspozycji 2x: w chwili zakupu łączna wartość pozycji ≤ 2 × kapitał.
+    Powyżej 1x kupujesz za pożyczone pieniądze (albo na futures).
+
+
+B. ZAKUP
+
+ 4. Sygnał zakupu (H4 > M15 > M5), wszystko na wt1 WaveTrend (9, 12, 3), tylko zamknięte świece:
+      - cykl: zamknięta świeca H4 z wt1 < −60 w fali w dół (wt1 < wt2);
+      - okno: zamknięta świeca M15 z wt1 < −50 w fali w dół; trwa do dołka tej fali M15;
+      - zakup: pierwszy dołek M5 w oknie (wt1 przecina wt2 w górę), po cenie zamknięcia świecy M5;
+      - jeden zakup na okno M15; kolejny w tym samym cyklu co najmniej 1% niżej od poprzedniego;
+      - cykl kończy się 3 świece H4 po dołku H4 (wt1 przecina wt2 w górę na H4).
+ 5. Wielkość zakupu: 20% bieżącego kapitału (na starcie 200 USD, potem od aktualnego salda).
+ 6. Jeśli zakup przekroczyłby 2x, kupujesz tylko tyle, by dojść do 2x.
+    Gdy limit jest pełny, sygnał przepada.
+
+
+C. CORE (RUNNER)
+
+ 7. Każdy zakup dzieli się na pół:
+      - 50% ilości BTC trafia do CORE — nigdy nie sprzedawany;
+      - 50% to CZĘŚĆ HANDLOWA — do sprzedaży na najbliższym TP.
+    Przykład: zakup 0,002 BTC za 200 USD → core +0,001 BTC, część handlowa +0,001 BTC.
+ 8. Core tylko rośnie: każdy kolejny zakup (także odkup po sprzedaży) dokłada do niego połowę.
+    Nie ma etapu „najpierw zbieram core, potem sprzedaję więcej” — nigdy nie sprzedajesz więcej
+    niż połowę tego, co kupiłeś.
+
+
+D. SPRZEDAŻ (TP)
+
+ 9. Sygnał sprzedaży (D1 > M15 > M5, lustro zakupów):
+      - cykl: zamknięta świeca D1 z wt1 > +40 w fali w górę (wt1 > wt2);
+      - okno: zamknięta świeca M15 z wt1 > +40 w fali w górę; trwa do szczytu tej fali M15;
+      - sprzedaż: pierwszy szczyt M5 w oknie (wt1 przecina wt2 w dół), po cenie zamknięcia świecy M5;
+      - kolejna sprzedaż w tym samym cyklu co najmniej ~1% wyżej od poprzedniej;
+      - cykl kończy się 3 świece D1 po szczycie D1.
+10. Na sygnale sprzedaży sprzedajesz CAŁY BTC PONAD CORE, czyli części handlowe wszystkich
+    zakupów od poprzedniego TP. Kolejny sygnał sprzedaży bez nowych zakupów nie ma czego sprzedać.
+11. Pieniądze ze sprzedaży najpierw spłacają pożyczkę; reszta zostaje jako gotówka na kolejne zakupy.
+
+
+E. CZEGO W BACKTEŚCIE NIE MA
+
+12. Stop lossa.
+13. Kosztu lewara (fundingu) i prowizji. Na perpach funding płaci się od CAŁEGO notional,
+    typowo kilka–kilkanaście % rocznie; prowizja taker ~0,045% od strony.
+14. Likwidacji. Limit 2x pilnuje tylko momentu zakupu — gdy cena spada, realny lewar rośnie sam
+    (w spadkach 2025–2026 średnio ~3x; w najgorszym momencie kapitał = 3–6% wartości pozycji,
+    na giełdzie byłaby to likwidacja). Long 2x na futures likwiduje się przy spadku ~49% od wejścia.
+
+
+PRZYKŁAD OD 1000 USD
+
+  10 zakupów w zjeździe ze 100 000 do 90 000:
+
+  zakup  cena BTC  kapitał przed  paczka (20%)  pozycja łącznie  pożyczka  realny lewar
+   1     100 000       1000           200             200            0        0,2x
+   3      97 000      ~990           ~200            ~590            0        0,6x
+   5      95 000      ~975           ~195            ~975            0        1,0x
+   7      93 000      ~955           ~190           ~1350          ~370       1,4x
+  10      90 000      ~920           ~185           ~1840          ~880       2,0x (limit pełny)
+
+  Kupione ~0,0198 BTC: core ~0,0099 BTC, część handlowa ~0,0099 BTC.
+
+  Gdy cena spada dalej (pozycja już nie rośnie, kapitał topnieje):
+    −15% od średniej (~78 000): pozycja ~1600, kapitał ~720  → 2,2x
+    −30% (~65 000):             pozycja ~1330, kapitał ~450  → 3x
+    −45% (~51 000):             pozycja ~1050, kapitał ~170  → ~6x, blisko likwidacji
+
+  TP przy 100 000: sprzedajesz część handlową 0,0099 BTC za ~990 USD,
+  spłacasz pożyczkę 880 USD, zostaje ~110 USD gotówki.
+  Po TP: core 0,0099 BTC (~990 USD) + 110 USD = kapitał ~1100 USD, lewar ~0,9x.
+  Kolejny zakup: 20% z ~1100 = ~220 USD (połowa znów do core).
+
+
+WYNIKI (backtest, BTC CRYPTO:BTCUSD, start 1000 USD, bez kosztów i likwidacji)
+
+                          2023–24 (hossa)      2025–26 (spadki)     całość 2023–X 2026   najniższy margines
+  trzymaj                 +465% / DD −33%      −17% / DD −54%       +369% / DD −54%      –
+  2x, 20%, core 50%      +1289% / DD −57%      −43% / DD −95%       +659% / DD −97%      3,3%  ← likwidacja
+  2x, 20%, core 30%      +1216% / DD −56%      −37% / DD −88%       +667% / DD −94%      7,3%
+  1,5x, 20%, core 30%     +678% / DD −45%      −28% / DD −71%       +457% / DD −75%      38%
+  1,5x, 10%, core 50%     +663% / DD −45%      −24% / DD −75%       +437% / DD −77%      35%
+
+  Hossa X 2022 – X 2025 (zakupy D1>M15>M5 −30/−50): 2x, 20%, core 100% (nigdy nie sprzedawać)
+  +2458% / DD −58% wobec trzymania +464% / DD −33%.
+
+  Wniosek: lewar powiększa zysk i ryzyko po równo — stosunek wyniku do obsunięcia ~ jak przy
+  trzymaniu (~6). 2x bez stopu nie przeżywa bessy. 1,5x przeżyło, ale z obsunięciem ~−75%.
+
+
+SŁABY PUNKT TYCH REGUŁ I ALTERNATYWY DO POLICZENIA
+
+  Core rośnie z każdym cyklem i jest częściowo kupowany na kredyt. Po kilku cyklach może być wart
+  więcej niż własny kapitał — sprzedaż części handlowej nie spłaca wtedy pożyczki i lewar zostaje
+  na stałe. Bezpieczniejsze definicje core:
+    1. stała kwota własnego kapitału (np. BTC za 500 z 1000 USD), nigdy na kredyt;
+    2. % bieżącego kapitału (np. 50% wartości konta w BTC);
+    3. core tylko ze spotu, część lewarowana zawsze zamykana w całości na TP.
+  Do dołożenia przy futures: funding od całego notional, prowizje, likwidacja (izolowany / cross).
+
+
+JAK ODTWORZYĆ
+
+  ./mvnw -q exec:java -Dexec.mainClass=pl.tradeengine.backtest.LeveragedAccumulationBacktest
+    → output/btc_leverage.csv, output/btc_leverage_best_equal20pct_2.0x_core50.pine
+  Hossa: dodaj -Daccumulation.periods=OKRES=2022-10:2025-11
+  Kod: src/main/java/pl/tradeengine/backtest/accumulation/LeveragedAccumulationSimulator.java
+  Dane: data/btc_m5.csv (CRYPTO:BTCUSD M5, git-ignored).

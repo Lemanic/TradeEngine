@@ -1,0 +1,125 @@
+//@version=6
+// Akumulacja momentum H4 → H1 → M5 na WaveTrend wt1 („chmura”, LazyBear 9/12/3 jak w Cipher B).
+// Tylko zakupy. Wrzuć na wykres M5 (np. CRYPTO:BTCUSD). Te same reguły co MomentumAccumulationBacktest:
+//  • cykl: zamknięta H4 z wt1 < poziom H4 w fali spadkowej (wt1 < wt2);
+//    koniec: N zamkniętych świec H4 po pierwszym dołku H4 (wt1 przecina wt2 w górę);
+//  • okno: fala H1 w dół (od przecięcia w dół) zamyka się z wt1 < poziom H1; zamyka się na dołku H1;
+//  • zakup: pierwszy dołek M5 (dowolna głębokość) w otwartym oknie i cyklu, na zamknięciu świecy M5;
+//    jeden zakup na okno H1, kolejny w cyklu tylko min. X% niżej od poprzedniego.
+// H1/H4 brane wyłącznie z zamkniętych świec (bez przemalowywania): świeca M5 widzi świece H1/H4
+// zamknięte do jej otwarcia.
+indicator("Akumulacja momentum H4 → H1 → M5", shorttitle="Akumulacja WT", overlay=true, max_labels_count=500)
+
+grpR = "Reguły"
+h4Below = input.float(-50.0, "H4: cykl, gdy wt1 poniżej", group=grpR)
+h4After = input.int(3, "H4: koniec cyklu N świec po dołku H4", minval=0, group=grpR)
+h1Below = input.float(-60.0, "H1: okno zakupu, gdy wt1 poniżej", group=grpR)
+minDrop = input.float(1.0, "Kolejny zakup min. % niżej od poprzedniego", minval=0, step=0.1, group=grpR)
+h4Tf = input.timeframe("240", "Interwał cyklu", group=grpR)
+h1Tf = input.timeframe("60", "Interwał okna", group=grpR)
+
+grpW = "WaveTrend"
+n1 = input.int(9, "Channel length", group=grpW)
+n2 = input.int(12, "Average length", group=grpW)
+n3 = input.int(3, "Signal (SMA) length", group=grpW)
+
+grpV = "Widok"
+showCycle = input.bool(true, "Tło: cykl akumulacji", group=grpV)
+showWindow = input.bool(false, "Tło: otwarte okno H1 (jeszcze bez zakupu)", group=grpV)
+buyCol = input.color(#089981, "Zakup", group=grpV)
+cycleCol = input.color(#2962FF, "Cykl", group=grpV)
+windowCol = input.color(#FF9800, "Okno H1", group=grpV)
+
+wt() =>
+    esa = ta.ema(hlc3, n1)
+    d = ta.ema(math.abs(hlc3 - esa), n1)
+    ci = d == 0 ? 0.0 : (hlc3 - esa) / (0.015 * d)
+    w1 = ta.ema(ci, n2)
+    w2 = ta.sma(w1, n3)
+    [w1, w2]
+
+// Ostatnia ZAMKNIĘTA świeca wyższego interwału: jej czas otwarcia, wt1, wt2 i przecięcia.
+closedHtf() =>
+    [w1, w2] = wt()
+    up = ta.crossover(w1, w2)
+    dn = ta.crossunder(w1, w2)
+    [time[1], w1[1], w2[1], up[1], dn[1]]
+
+[h4T, h4W1, h4W2, h4Up, h4Dn] = request.security(syminfo.tickerid, h4Tf, closedHtf(), lookahead=barmerge.lookahead_on)
+[h1T, h1W1, h1W2, h1Up, h1Dn] = request.security(syminfo.tickerid, h1Tf, closedHtf(), lookahead=barmerge.lookahead_on)
+[m5W1, m5W2] = wt()
+m5Up = ta.crossover(m5W1, m5W2)
+
+newH4 = not na(h4T) and not na(h4T[1]) and h4T != h4T[1] and not na(h4W1)
+newH1 = not na(h1T) and not na(h1T[1]) and h1T != h1T[1] and not na(h1W1)
+
+// ── stan ──
+var bool active = false
+var int cycleNo = 0
+var bool troughSeen = false
+var int barsAfter = 0
+var float lastBuy = na
+var int buyNo = 0
+var bool h1Init = false
+var bool h1Falling = false
+var bool h1Open = false
+var bool h1Bought = false
+
+// H1 — okno zakupu (niezależnie od cyklu)
+if newH1
+    if not h1Init
+        h1Init := true
+        h1Falling := h1W1 < h1W2
+    if h1Up
+        h1Falling := false
+        h1Open := false
+    else
+        if h1Dn
+            h1Falling := true
+        if h1Falling and not h1Open and h1W1 < h1Below
+            h1Open := true
+            h1Bought := false
+
+// H4 — cykl akumulacji
+if newH4
+    if active
+        if not troughSeen and h4Up
+            troughSeen := true
+            barsAfter := 0
+        else if troughSeen
+            barsAfter += 1
+        if troughSeen and barsAfter >= h4After
+            active := false
+    if not active and h4W1 < h4Below and h4W1 < h4W2
+        active := true
+        cycleNo += 1
+        troughSeen := false
+        barsAfter := 0
+        lastBuy := na
+        buyNo := 0
+
+// M5 — zakup na zamknięciu świecy z dołkiem
+buyNow = false
+if barstate.isconfirmed and m5Up and active and h1Open and not h1Bought and (na(lastBuy) or close <= lastBuy * (1 - minDrop / 100))
+    buyNow := true
+    h1Bought := true
+    lastBuy := close
+    buyNo += 1
+    tip = str.format("Cykl {0} · zakup {1}\ncena {2}\nwt1: H4 {3} · H1 {4} · M5 {5}", cycleNo, buyNo,
+         str.tostring(close, format.mintick), str.tostring(h4W1, "#.0"), str.tostring(h1W1, "#.0"), str.tostring(m5W1, "#.0"))
+    label.new(bar_index, low, str.tostring(buyNo), style=label.style_label_up, color=buyCol,
+         textcolor=color.white, size=size.tiny, tooltip=tip)
+
+bgcolor(showCycle and active ? color.new(cycleCol, 90) : na, title="Cykl akumulacji")
+bgcolor(showWindow and active and h1Open and not h1Bought ? color.new(windowCol, 85) : na, title="Okno H1")
+
+// Wartości do okna danych — do porównania z panelem WaveTrend.
+plot(h4W1, "H4 wt1 (zamknięta)", display=display.data_window)
+plot(h1W1, "H1 wt1 (zamknięta)", display=display.data_window)
+plot(m5W1, "wt1 bieżącego interwału", display=display.data_window)
+
+alertcondition(buyNow, "Zakup akumulacji", "Akumulacja WT: dołek M5 w cyklu H4 i oknie H1 — zakup")
+
+if barstate.islast and timeframe.period != "5"
+    var table warn = table.new(position.top_center, 1, 1, bgcolor=color.new(color.orange, 20))
+    table.cell(warn, 0, 0, "Reguły liczone na M5 — przełącz wykres na 5m", text_size=size.small)
