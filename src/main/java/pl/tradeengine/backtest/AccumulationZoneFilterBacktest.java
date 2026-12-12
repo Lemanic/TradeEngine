@@ -42,6 +42,10 @@ public class AccumulationZoneFilterBacktest {
                    boolean liquidated, double minLiqDistance, boolean toppedUp) {}
 
     public static void main(String[] args) throws Exception {
+        if (Arrays.asList(args).contains("pairs")) {
+            pairs();
+            return;
+        }
         boolean baseMode = Arrays.asList(args).contains("base");
         Path file = Path.of(Arrays.stream(args).filter(a -> a.endsWith(".csv")).findFirst().orElse("data/binance/btcusdt_m5.csv"));
         AccumulationFilterBacktest.Data data = AccumulationFilterBacktest.load(file);
@@ -105,6 +109,74 @@ public class AccumulationZoneFilterBacktest {
             System.out.printf(Locale.ROOT, "%-10s kapitał/hold: średnio %.3f, mediana %.3f, najgorzej %.3f, najlepiej %.3f · BTC vs pierwszy %.3f · lepszy od pierwszego w %d z %d okien · likwidacje %d · najbliżej likwidacji %.0f%%%n",
                     names[v], Arrays.stream(r).average().orElse(Double.NaN), r[r.length / 2], r[0], r[r.length - 1],
                     meanBtcVsBase, wins[v], r.length, liquidations[v], closestLiq[v] * 100);
+        }
+    }
+
+    /**
+     * Timeframe pairs (buy, sell) on the zone plan with a 30% base, same windows (part 3.18). Candles of any duration
+     * built from Binance M5 like the timeframe grid, so M10 needs no app timeframe.
+     */
+    static void pairs() throws Exception {
+        AccumulationTimeframeGridBacktest.SIM_FROM = java.time.ZonedDateTime.of(2017, 11, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+        var m5 = new pl.tradeengine.backtest.loader.HistoricalCandleLoader().loadFromCsv(Path.of("data/binance/btcusdt_m5.csv"),
+                new pl.tradeengine.domain.model.Symbol("BTCUSD"), Timeframe.M5);
+        java.util.Map<String, List<Bar>> bars = new java.util.HashMap<>();
+        java.util.function.Function<String, List<Bar>> tf = name -> bars.computeIfAbsent(name,
+                n -> AccumulationTimeframeGridBacktest.bars(m5, AccumulationTimeframeGridBacktest.TF.get(n)));
+        record Pair(String name, String bc, String bw, String be, double bcb, double bwb,
+                    String sc, String sw, String se, double scb, double swb) {}
+        List<Pair> pairs = List.of(
+                new Pair("obecna H4>M15>M5 / D1>M15>M5", "H4", "M15", "M5", -60, -50, "D1", "M15", "M5", -40, -40),
+                new Pair("nowa H8>M10>M5 / H12>M10>M5", "H8", "M10", "M5", -50, -50, "H12", "M10", "M5", -50, -40),
+                new Pair("tylko nowy zakup H8>M10>M5 / D1>M15>M5", "H8", "M10", "M5", -50, -50, "D1", "M15", "M5", -40, -40),
+                new Pair("ostrożna H4>M10>M5 / D1>M10>M5", "H4", "M10", "M5", -60, -50, "D1", "M10", "M5", -40, -40));
+        List<Bar> d1 = tf.apply("D1");
+        List<List<Alert>> alerts = new ArrayList<>();
+        for (Pair p : pairs) {
+            var b = new MomentumAccumulationSimulator(new Config(p.bcb(), p.bwb(), 1, 3)).run(tf.apply(p.be()), tf.apply(p.bw()), tf.apply(p.bc()));
+            var s = new MomentumAccumulationSimulator(new Config(p.scb(), p.swb(), 1, 3)).run(SignalMirror.bars(tf.apply(p.se())),
+                    SignalMirror.bars(tf.apply(p.sw())), SignalMirror.bars(tf.apply(p.sc())));
+            alerts.add(merge(b.buys().stream().map(x -> new Alert(x.time().toInstant(), true, x.price())).toList(),
+                    s.buys().stream().map(x -> new Alert(x.time().toInstant(), false, 1 / x.price())).toList()));
+        }
+        int n = pairs.size();
+        System.out.printf("%-8s %-7s | %s%n", "start", "cena", String.join(" | ", pairs.stream().map(p -> String.format("%-30s", p.name())).toList()));
+        List<double[]> ratios = new ArrayList<>();
+        List<double[]> btcs = new ArrayList<>();
+        int[] wins = new int[n];
+        double[] closest = new double[n];
+        Arrays.fill(closest, 1);
+        for (LocalDate start = LocalDate.of(2018, 4, 1); !start.plusMonths(MONTHS).isAfter(LocalDate.of(2026, 11, 1)); start = start.plusMonths(3)) {
+            Instant from = start.atStartOfDay(ZoneOffset.UTC).toInstant();
+            Instant to = start.plusMonths(MONTHS).atStartOfDay(ZoneOffset.UTC).toInstant();
+            double startPrice = priceAt(d1, from);
+            StringBuilder line = new StringBuilder(String.format(Locale.ROOT, "%s %7.0f", start.toString().substring(0, 7), startPrice));
+            double[] ratio = new double[n];
+            double[] btc = new double[n];
+            for (int v = 0; v < n; v++) {
+                Outcome o = run(d1, alerts.get(v), from, to, startPrice, 0.3);
+                ratio[v] = o.equity() / o.hold();
+                btc[v] = o.btc();
+                closest[v] = Math.min(closest[v], o.liquidated() ? 0 : o.minLiqDistance());
+                line.append(String.format(Locale.ROOT, " | %.4f %5.0f/%5.0f (%4.2f) %2d zak.%s", o.btc(), o.equity(), o.hold(),
+                        ratio[v], o.buys(), o.liquidated() ? " LIKW" : "    "));
+            }
+            for (int v = 1; v < n; v++) {
+                wins[v] += ratio[v] > ratio[0] + 1e-9 ? 1 : 0;
+            }
+            ratios.add(ratio);
+            btcs.add(btc);
+            System.out.println(line);
+        }
+        System.out.println();
+        for (int v = 0; v < n; v++) {
+            final int i = v;
+            double[] r = ratios.stream().mapToDouble(x -> x[i]).sorted().toArray();
+            System.out.printf(Locale.ROOT, "%-42s kapitał/hold: średnio %.3f, mediana %.3f, najgorzej %.3f, najlepiej %.3f · BTC vs obecna %.3f (mediana %.3f) · lepsza od obecnej w %d z %d · najbliżej likwidacji %.0f%%%n",
+                    pairs.get(v).name(), Arrays.stream(r).average().orElse(Double.NaN), r[r.length / 2], r[0], r[r.length - 1],
+                    btcs.stream().mapToDouble(x -> x[i] / x[0]).average().orElse(Double.NaN),
+                    btcs.stream().mapToDouble(x -> x[i] / x[0]).sorted().toArray()[btcs.size() / 2],
+                    wins[v], r.length, closest[v] * 100);
         }
     }
 

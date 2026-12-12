@@ -745,6 +745,25 @@ Pełna tabela: `output/btc_accumulation_walkforward.txt`.
 - Uczciwie: H8 > M10 > M5 był wybrany na tych samych danych (in-sample), więc jego +5,32 to górna granica;
   porównanie z obecnym (+4,68) jest bezstronne. Na Binance 2018–22 walk-forward nie był jeszcze liczony.
 
+### 3.18 Nowa para interwałów na planie ze strefą — 29 okien, baza 30% (2026-12-12)
+
+Jak 3.13–3.14 (prawdziwe alerty Binance przez księgę wersji na sucho, okna 18 miesięcy, poziomy względem ceny
+startu, baza 30%), różne tylko pary zakup / sprzedaż. `-Dexec.args=pairs`.
+
+| Para (zakup / sprzedaż) | Kapitał / hold: średnio | mediana | najgorzej | najlepiej | BTC vs obecna | Lepsza od obecnej | Najbliżej likwidacji |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **obecna** H4>M15>M5 −60/−50 / D1>M15>M5 +40/+40 | 0,845 | 0,857 | 0,317 | 1,323 | 1,000 | — | 3% |
+| **nowa** H8>M10>M5 −50/−50 / H12>M10>M5 +50/+40 | 0,847 | 0,860 | 0,315 | 1,348 | 0,981 | 12 z 29 | **16%** |
+| tylko nowy zakup / D1>M15>M5 | 0,846 | 0,849 | 0,315 | 1,397 | 0,972 | 14 z 29 | 3% |
+| ostrożna H4>M10>M5 / D1>M10>M5 | 0,832 | 0,774 | 0,318 | 1,406 | 0,971 | 9 z 29 | 5% |
+
+**Wnioski:** na planie ze strefą nowa para **wychodzi na remis** z obecną (0,847 vs 0,845, BTC −2%, lepsza w 12
+z 29 okien). Lepszy moment zakupu z 3.15 (+0,7 pp nad losowymi) się nie przenosi — tak jak filtry w 3.13: wielkość
+zakupów wyznaczają poziomy ceny, nie dokładna świeca. Jedyna wyraźna różnica: w oknie krachu 2021-04 nowa para
+była dalej od likwidacji (16% vs 3%, kapitał 0,65 vs 0,57 holdu) — pojedyncze okno, za mało na wniosek.
+**Decyzja: wersja na sucho zostaje na obecnej parze** (bez składania M10 w aplikacji); nowa para zostaje jako
+wariant do obserwacji (`output/btc_best_h8_m10_m5_sell_h12_m10_m5.pine`).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -886,6 +905,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Pary interwałów na planie ze strefą (3.18) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=pairs`; Pine pary: `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationBestPineExport` |
 | Dynamiczne dostrajanie, walk-forward (3.17) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationWalkForwardBacktest [-Dexec.args=binance]` |
 | Wszystkie interwały na hossie (3.15) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest` (~15 min); kontrola na Binance: `-Dexec.args="binance H8>M10>M5,H4>M15>M5"` |
 | Filtry na planie ze strefą, okna 18 mies. (3.13) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest` |
