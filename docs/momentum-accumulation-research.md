@@ -650,6 +650,44 @@ Przykładowe okna (kapitał / hold):
 - **30%** to najlepsza mediana przy niemal tej samej szansie na duży zysk przy spadku; **50%** to wyraźnie mniejsza
   strata w hossie kosztem ~3–5 pkt w głębokim spadku (i −18 pkt w bessie 2022-04).
 
+### 3.15 Wszystkie interwały, nasze i masterminda, na ostatniej hossie (2026-12-12)
+
+`AccumulationTimeframeGridBacktest`: reguła zakupu (kontekst > okno > wejście) na trójkach z interwałów
+wejście M5 / M10 / M15, okno M10 / M15 / M20 / M30 / H1, kontekst H1 / H2 / H3 / H4 / H8 / H12 / D1 (81 trójek),
+progi kontekstu −50 / −60 / −70 i okna −40 / −50 / −60 (9 par, 729 wariantów). CRYPTO:BTCUSD 2022-07 → 2025-10
+(cała ostatnia hossa); M10 / M20 / H3 składane z M5 tylko w kodzie badań (zgodne z eksportami TradingView).
+Miara: pp nad losowymi, **średnia z 9 par progów** (płaskowyż, nie najlepszy pojedynczy próg). Pełne wyniki:
+`output/btc_accumulation_timeframes.csv`, `output/btc_accumulation_timeframes_summary.txt`.
+
+| Trójka | Hossa 22-07…25-10 | 22-07…23 | 24…25-10 | Zakupy / mies. | Binance 2018–19 | 2020–21 | 2022-01…06 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **H8 > M10 > M5** | **+4,59** (1.) | +4,40 | +4,98 | 3,1 | **+5,38** | **+5,14** | +3,02 |
+| H8 > M15 > M5 | +4,05 | +3,86 | +4,51 | 2,8 | +4,87 | +4,98 | +1,61 |
+| H4 > M20 > M10 | +4,04 | +3,90 | +4,33 | 4,3 | +4,29 | +3,47 | +1,68 |
+| H4 > M15 > M10 | +3,98 | +3,78 | +4,41 | 4,8 | +4,37 | +3,69 | +1,92 |
+| H12 > M10 > M5 | +3,94 | +3,85 | +4,28 | 1,9 | +6,54 | +4,54 | +6,25 |
+| **H4 > M15 > M5 (obecna)** | **+3,92** (6.) | +3,72 | +4,38 | 4,8 | +4,00 | +3,53 | +1,88 |
+| H4 > M10 > M5 | +3,87 | +3,72 | +4,24 | 5,4 | +4,34 | +3,92 | +3,27 |
+| H3 > M20 > M5 | +3,63 | +3,44 | +4,18 | 4,7 | +3,60 | +2,96 | +1,65 |
+| D1 > M15 > M5 | +2,33 | +2,24 | +2,57 | 1,0 | +6,60 | +3,08 | +5,83 |
+| H1 > M10 > M5 | +1,74 | +1,75 | +1,67 | 10,7 | +1,53 | +2,03 | +1,72 |
+
+**Wnioski:**
+- **Reguła działa na prawie każdej trójce:** 81 z 81 trójek dodatnich, w ogromnej większości we wszystkich 9 parach
+  progów i w obu połowach hossy. To cecha samej reguły, nie jednego ustawienia.
+- **Najlepszy kontekst: H4–H8**, H3 trochę słabszy, H12 i D1 świetne w bessach 2018–22, ale z rzadkimi zakupami
+  i słabsze w hossie (zależne od rynku), **H1 i H2 najsłabsze**.
+- **Okno: M10–M20 najlepsze**, M30 słabsze, H1 jako okno wyraźnie słabe.
+- **Wejście: M5 i M10 podobnie**, M15 trochę słabiej. Teza masterminda o szumie M5 w tej regule się nie potwierdza
+  (inna strategia), ale jego **M10 jako okno** wypada lepiej niż nasze M15.
+- **Kandydat: H8 > M10 > M5** — 1. na hossie (+4,59 vs +3,92 obecnej), na Binance 2018–22 lepszy od obecnej we
+  wszystkich trzech okresach (+1,1…+1,6 pp), 3 zakupy w miesiącu zamiast 4,8. Ostrożniej: **H4 > M10 > M5**
+  (tylko okno M10 zamiast M15) — na hossie równy obecnej, na Binance lepszy we wszystkich okresach.
+- Zastrzeżenia: hossa 2022–25 pokrywa się z okresami, na których wybierano obecną regułę; 81 trójek to dużo prób,
+  więc samo 1. miejsce coś mówi dopiero razem z Binance. **Przed zmianą trzeba sprawdzić kandydata na planie ze
+  strefą** (jak 3.13: filtry z mniejszą liczbą alertów tam nie pomagały). M10 nie ma w aplikacji — na żywo trzeba
+  by go składać z M5 w samej wersji na sucho albo dodać interwał (migracja CHECK-ów na prodzie).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -790,6 +828,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Okna 2–3 lat (3.6) — **stara reguła** | `git checkout 9c66987`, potem `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
+| Wszystkie interwały na hossie (3.15) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest` (~15 min); kontrola na Binance: `-Dexec.args="binance H8>M10>M5,H4>M15>M5"` |
 | Filtry na planie ze strefą, okna 18 mies. (3.13) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest` |
 | Wielkość bazy w tych samych oknach (3.14) | to samo z `-Dexec.args=base` |
 | Filtry: bias wt1 i odstępy (3.12) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationFilterBacktest` (~5 min, dane `data/binance/btcusdt_m5.csv`) |
