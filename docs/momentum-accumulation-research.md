@@ -450,6 +450,27 @@ zamyka pozycję tuż przed odbiciem:
 Model jest uproszczony: sygnał co 2,5%, stop wypełniony dokładnie na swoim poziomie (bez poślizgu), funding 11%
 rocznie. Przed prawdziwymi pieniędzmi plan ma przejść przez wersję na sucho.
 
+#### 2x czy 3x?
+
+Ten sam plan, różny tylko limit lewara. W każdej komórce: kapitał na dnie / po powrocie do 50k.
+
+| Dno | 2x | 3x | Hold |
+| --- | --- | --- | --- |
+| 25k | 817 / 1 681 | 817 / 1 681 | 607 / 1 214 |
+| 22k | 688 / 2 438 | 688 / 2 506 | 534 / 1 214 |
+| 20k | 561 / 2 409 | 531 / 3 080 | 486 / 1 214 |
+| 18k | 434 / 2 405 | 356 / 3 075 | 437 / 1 214 |
+| 16k | 307 / 2 402 | 181 / 3 070 | 389 / 1 214 |
+| 14k | 180 / 2 397 | **likwidacja** | 340 / 1 214 |
+| 12k | 52 / 2 393 | **likwidacja** | 291 / 1 214 |
+| Likwidacja | ~11,0k | ~13,9k | brak |
+
+- Do ok. 22k oba limity dają to samo, bo limit 2x jeszcze nie ogranicza zakupów. 3x dokłada pozycję dopiero
+  w ostatnich ~10% nad dnem.
+- 3x zyskuje (+28% przy 50k) tylko wtedy, gdy cena naprawdę dojdzie do 20–21k. Przy dnie 22k różnica to +3%.
+- 2x przeżywa bez stopu nawet 12k i po powrocie do 50k ma prawie ten sam wynik (2 393). 3x ginie przy 14,1k.
+- Przy 2x stop może leżeć nisko (np. 12k) albo w ogóle zbędny przed 11k, więc znika problem wyrzucenia przez knot.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
