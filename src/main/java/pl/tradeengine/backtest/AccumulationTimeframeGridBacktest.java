@@ -14,6 +14,7 @@ import pl.tradeengine.backtest.accumulation.MomentumAccumulationSimulator.Bar;
 import pl.tradeengine.backtest.accumulation.MomentumAccumulationSimulator.Config;
 import pl.tradeengine.backtest.accumulation.MomentumAccumulationSimulator.Result;
 import pl.tradeengine.backtest.accumulation.RandomBaseline;
+import pl.tradeengine.backtest.accumulation.SignalMirror;
 import pl.tradeengine.backtest.loader.HistoricalCandleLoader;
 import pl.tradeengine.domain.indicator.WaveTrendIndicator;
 import pl.tradeengine.domain.model.PriceCandle;
@@ -66,13 +67,15 @@ public class AccumulationTimeframeGridBacktest {
         TF.put("H8", Duration.ofHours(8));
         TF.put("H12", Duration.ofHours(12));
         TF.put("D1", Duration.ofDays(1));
+        TF.put("D2", Duration.ofDays(2));
+        TF.put("D3", Duration.ofDays(3));
     }
 
     static final List<String> ENTRY = List.of("M5", "M10", "M15");
     static final List<String> WINDOW = List.of("M10", "M15", "M20", "M30", "H1");
-    static final List<String> CONTEXT = List.of("H1", "H2", "H3", "H4", "H8", "H12", "D1");
-    static final double[] CONTEXT_BELOW = {-50, -60, -70};
-    static final double[] WINDOW_BELOW = {-40, -50, -60};
+    static List<String> CONTEXT = List.of("H1", "H2", "H3", "H4", "H8", "H12", "D1");
+    static double[] CONTEXT_BELOW = {-50, -60, -70};
+    static double[] WINDOW_BELOW = {-40, -50, -60};
     static List<PeriodDef> PERIODS = List.of(
             new PeriodDef("hossa", YearMonth.of(2022, 7), YearMonth.of(2025, 11)),
             new PeriodDef("2022-07..2023", YearMonth.of(2022, 7), YearMonth.of(2024, 1)),
@@ -82,8 +85,17 @@ public class AccumulationTimeframeGridBacktest {
     record Row(String triple, double contextBelow, double windowBelow, double[] over, int[] buys) {}
 
     public static void main(String[] args) throws Exception {
-        boolean binance = args.length > 0 && args[0].equals("binance");
-        java.util.Set<String> only = args.length > 1 ? java.util.Set.of(args[1].split(",")) : null;
+        // args: [sell] [binance] [triples,…] — selling runs the same rule on mirrored candles; its thresholds are
+        // mirrored too (−40 means wt1 above +40), the contexts reach D3 (the sell research found D1 best)
+        List<String> a = new ArrayList<>(List.of(args));
+        boolean sell = a.remove("sell");
+        boolean binance = a.remove("binance");
+        java.util.Set<String> only = a.isEmpty() ? null : java.util.Set.of(a.getFirst().split(","));
+        if (sell) {
+            CONTEXT = List.of("H4", "H8", "H12", "D1", "D2", "D3");
+            CONTEXT_BELOW = new double[]{-30, -40, -50};
+            WINDOW_BELOW = new double[]{-30, -40, -50};
+        }
         if (binance) {
             PERIODS = List.of(
                     new PeriodDef("2018-19", YearMonth.of(2018, 1), YearMonth.of(2020, 1)),
@@ -94,12 +106,15 @@ public class AccumulationTimeframeGridBacktest {
         List<PriceCandle> m5 = new HistoricalCandleLoader().loadFromCsv(
                 Path.of(binance ? "data/binance/btcusdt_m5.csv" : "data/btc_m5.csv"), new Symbol("BTCUSD"), Timeframe.M5);
         Map<String, List<Bar>> bars = new LinkedHashMap<>();
-        TF.forEach((name, d) -> bars.put(name, bars(m5, d)));
+        TF.forEach((name, d) -> bars.put(name, sell ? SignalMirror.bars(bars(m5, d)) : bars(m5, d)));
+        List<Candle> d1 = scorer(CandleResampler.resample(m5, Timeframe.D1));
+        List<Candle> h1 = scorer(CandleResampler.resample(m5, Timeframe.H1));
         AccumulationScorer scorer = new AccumulationScorer(new Settings(1000, 4, Duration.ofDays(90)),
-                scorer(CandleResampler.resample(m5, Timeframe.D1)), scorer(CandleResampler.resample(m5, Timeframe.H1)));
+                sell ? SignalMirror.candles(d1) : d1, sell ? SignalMirror.candles(h1) : h1);
+        double[] closes = m5.stream().mapToDouble(c -> c.close().doubleValue()).toArray();
         RandomBaseline random = new RandomBaseline(
                 m5.stream().mapToLong(c -> c.closeTime().toInstant().toEpochMilli()).toArray(),
-                m5.stream().mapToDouble(c -> c.close().doubleValue()).toArray());
+                sell ? SignalMirror.prices(closes) : closes);
 
         List<Row> rows = new ArrayList<>();
         long started = System.currentTimeMillis();
@@ -142,7 +157,7 @@ public class AccumulationTimeframeGridBacktest {
             }
             csv.append('\n');
         });
-        Path out = Path.of(binance ? "output/btc_accumulation_timeframes_binance.csv" : "output/btc_accumulation_timeframes.csv");
+        Path out = Path.of("output/btc_accumulation_timeframes" + (sell ? "_sell" : "") + (binance ? "_binance" : "") + ".csv");
         Files.createDirectories(out.getParent());
         Files.writeString(out, csv);
 

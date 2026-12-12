@@ -688,6 +688,63 @@ Miara: pp nad losowymi, **średnia z 9 par progów** (płaskowyż, nie najlepszy
   strefą** (jak 3.13: filtry z mniejszą liczbą alertów tam nie pomagały). M10 nie ma w aplikacji — na żywo trzeba
   by go składać z M5 w samej wersji na sucho albo dodać interwał (migracja CHECK-ów na prodzie).
 
+### 3.16 Interwały sprzedaży dopasowane do nowych zakupów (2026-12-12)
+
+Ta sama siatka co w 3.15, strona sprzedaży (lustro): wejście M5 / M10 / M15, okno M10 … H1, kontekst H4 / H8 / H12 /
+D1 / D2 / D3, progi kontekstu +30 / +40 / +50 i okna +30 / +40 / +50. Miara: pp nad losowymi przy sprzedaży
+(ile drożej niż sprzedaż równomierna), średnio z 9 par. `-Dexec.args=sell`, wyniki
+`output/btc_accumulation_timeframes_sell*.{csv,txt}`.
+
+| Trójka sprzedaży | Hossa 22-07…25-10 | 22-07…23 | 24…25-10 | Sprzedaże / mies. | Binance 2018–19 | 2020–21 | 2022 I–VI |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **H12 > M15 > M5** | **+3,74** (1.) | +3,25 | +3,87 | 6,4 | +8,38 | +5,05 | +3,35 |
+| **H12 > M10 > M5** | +3,72 | +3,38 | +3,83 | 6,6 | **+8,78** | +4,95 | +3,35 |
+| H12 > M20 > M10 | +3,73 | +3,12 | +3,89 | 5,9 | +8,69 | +4,51 | +3,20 |
+| D1 > M10 > M5 | +3,27 | +3,34 | +3,26 | 4,7 | +7,62 | +5,01 | **+4,24** |
+| **D1 > M15 > M5 (obecna)** | +3,24 (11.) | +3,17 | +3,26 | 4,6 | +7,18 | +5,01 | +4,06 |
+| H8 > M10 > M5 | +2,87 | +3,22 | +2,78 | 8,8 | +6,18 | +4,80 | +1,82 |
+
+**Wnioski:** sprzedaż lubi wolniejszy kontekst niż zakup — **H12** jest najlepszy na hossie i w 2018–19, D1 równy
+w 2020–21 i lepszy w I poł. 2022; okno M10–M20 (jak przy zakupie). Para do nowych zakupów: **H12 > M10 > M5**
+(próg ok. +40…+50), ostrożniej **D1 > M10 > M5** (tylko okno M10 zamiast M15, najbardziej równy we wszystkich
+okresach). W planie ze strefą sprzedaż tylko spłaca pożyczkę, więc jej jakość waży mniej niż przy zakupach.
+
+### 3.17 Dynamiczne dostrajanie parametrów (walk-forward), jak u masterminda i z oknem kroczącym (2026-12-12)
+
+`AccumulationWalkForwardBacktest`: 729 wariantów zakupu z 3.15 policzonych raz; przed każdym miesiącem (1 / 3 / 6
+miesięcy wstecz — jak mastermind) albo przed każdym dniem (okno 14 / 30 / 60 / 90 / 180 dni wstecz) wybierany
+jest wariant, który w oknie kupował najtaniej względem średniej ceny (min. 2 zakupy), i grane są tylko jego zakupy
+z następnego miesiąca / dnia. **Wybór wyłącznie z danych sprzed** — to prawdziwy walk-forward. A: najlepszy
+wariant; B: najlepsza trójka (średnia ze wszystkich jej progów), grana na środkowych progach −60/−50.
+Sklejone zakupy ocenione jak każdy stały wariant (pp nad losowymi), CRYPTO:BTCUSD hossa 2022-07 → 2025-10.
+Pełna tabela: `output/btc_accumulation_walkforward.txt`.
+
+| Strategia | Hossa | 22-07…23 | 24…25-10 | Zakupy / mies. | Zmiany wyboru / mies. | Różnych wyborów |
+| --- | --- | --- | --- | --- | --- | --- |
+| stały H8 > M10 > M5 −50/−50 (wybrany na tych danych) | **+5,32** | +5,01 | +5,90 | 4,5 | 0 | 1 |
+| **stały H4 > M15 > M5 −60/−50 (obecny)** | **+4,68** | +4,63 | +4,33 | 4,7 | 0 | 1 |
+| co miesiąc, 1 mies. wstecz (mastermind), A | +3,99 | +4,36 | +2,99 | 3,4 | 1,0 | 38 |
+| co miesiąc, 1 mies. wstecz, B | +3,74 | +3,30 | +4,73 | 3,6 | 1,0 | 30 |
+| co miesiąc, 3 mies. wstecz, B | +2,87 | +2,75 | +3,27 | 2,1 | 0,8 | 24 |
+| co dzień, 14 dni wstecz, A | +1,26 | +1,01 | +2,02 | 5,7 | 9,5 | 241 |
+| co dzień, 30 dni wstecz, B | +3,19 | +3,11 | +3,63 | 3,4 | 6,1 | 71 |
+| co dzień, 60 dni wstecz, A | +3,72 | +4,02 | +3,04 | 2,2 | 3,7 | 110 |
+| co dzień, 180 dni wstecz, B | +3,03 | +2,95 | +3,17 | 1,6 | 1,9 | 33 |
+
+**Wnioski:**
+- **Każde dynamiczne dostrajanie przegrywa ze stałym ustawieniem**, także z obecnym H4 > M15 > M5 (+4,68), które
+  było wybrane na innych latach. Najlepsze dynamiczne (miesięczne jak u masterminda) +3,99; okno kroczące 30 dni
+  +2,7…+3,2; krótkie okno 14 dni najgorsze (+1,3).
+- Przyczyna: przy akumulacji jeden wariant daje 3–5 zakupów w miesiącu — za mało, żeby z jednego miesiąca ocenić,
+  który jest lepszy. Wybór goni szum: 30–240 różnych wariantów, zmiana co kilka dni, skłonność do wariantów z
+  pojedynczymi skrajnymi zakupami (mniej zakupów w miesiącu). „Tani w poprzednim miesiącu” nie przechodzi na kolejny.
+- To zgodne z tym, co pisze sam mastermind („proste, surowe rozwiązania działają lepiej”) i z różnicą skali:
+  jego mean reversion ma 50–200 transakcji miesięcznie, więc tam miesiąc danych wystarcza; u nas nie. **Dla
+  akumulacji: stały, stabilny wariant (płaskowyż), sprawdzany co jakiś czas na nowych danych — bez dostrajania
+  w locie.** Dynamiczne dostrajanie zostaje do projektu masterminda (`docs/mastermind-intraday-research.md`).
+- Uczciwie: H8 > M10 > M5 był wybrany na tych samych danych (in-sample), więc jego +5,32 to górna granica;
+  porównanie z obecnym (+4,68) jest bezstronne. Na Binance 2018–22 walk-forward nie był jeszcze liczony.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -828,6 +885,8 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Okna 2–3 lat (3.6) — **stara reguła** | `git checkout 9c66987`, potem `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
+| Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Dynamiczne dostrajanie, walk-forward (3.17) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationWalkForwardBacktest [-Dexec.args=binance]` |
 | Wszystkie interwały na hossie (3.15) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest` (~15 min); kontrola na Binance: `-Dexec.args="binance H8>M10>M5,H4>M15>M5"` |
 | Filtry na planie ze strefą, okna 18 mies. (3.13) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest` |
 | Wielkość bazy w tych samych oknach (3.14) | to samo z `-Dexec.args=base` |
