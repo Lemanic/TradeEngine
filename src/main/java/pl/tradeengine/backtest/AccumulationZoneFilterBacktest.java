@@ -1,0 +1,181 @@
+package pl.tradeengine.backtest;
+
+import pl.tradeengine.backtest.accumulation.MomentumAccumulationSimulator;
+import pl.tradeengine.backtest.accumulation.MomentumAccumulationSimulator.Bar;
+import pl.tradeengine.backtest.accumulation.MomentumAccumulationSimulator.Config;
+import pl.tradeengine.backtest.accumulation.SignalMirror;
+import pl.tradeengine.domain.accumulation.AccumulationLedger;
+import pl.tradeengine.domain.accumulation.AccumulationRule;
+import pl.tradeengine.domain.model.Timeframe;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Function;
+
+/**
+ * The bias filters of part 3.12 on the zone plan of part 3.11 ({@code docs/momentum-accumulation-research.md} 3.13):
+ * real buy alerts (H4 &gt; M15 &gt; M5 −60/−50, with or without the bias) and real sale alerts (D1 &gt; M15 &gt; M5
+ * +40/+40) of Binance BTCUSDT drive the dry run's own {@link AccumulationLedger}. The plan's levels are relative to
+ * the price at the start of each window: zone end −40%, survival floor −60%, top-up at −30% (50k → 30k / 20k / 35k).
+ * Windows start every quarter and run 18 months. Daily: funding, liquidation at the low, top-up at the close; alerts
+ * in time order in between. Compared with holding: 500 USD at the start, 500 more where the plan's top-up comes.
+ *
+ * <pre>MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest</pre>
+ */
+public class AccumulationZoneFilterBacktest {
+
+    static final int MONTHS = 18;
+
+    record Alert(Instant time, boolean buy, double price) {}
+
+    record Outcome(double btc, double equity, double hold, double avgPrice, int buys, int sales, double maxDrawdown,
+                   boolean liquidated, double minLiqDistance, boolean toppedUp) {}
+
+    public static void main(String[] args) throws Exception {
+        Path file = Path.of(args.length > 0 ? args[0] : "data/binance/btcusdt_m5.csv");
+        AccumulationFilterBacktest.Data data = AccumulationFilterBacktest.load(file);
+        List<Bar> d1 = data.bars().get(Timeframe.D1);
+        List<Alert> sales = sales(data);
+        String[] names = {"baza", "D1 < -25", "H12 < -25"};
+        List<List<Alert>> alerts = List.of(
+                merge(buys(data, null), sales),
+                merge(buys(data, AccumulationFilterBacktest.bias(data.bars().get(Timeframe.D1), -25, true, 1)), sales),
+                merge(buys(data, AccumulationFilterBacktest.bias(data.bars().get(Timeframe.H12), -25, true, 1)), sales));
+
+        System.out.printf("%-8s %-7s | %s%n", "start", "cena", String.join(" | ",
+                Arrays.stream(names).map(n -> String.format("%-44s", n + ": BTC  kapitał/hold  zakupy  maxDD  likw.")).toList()));
+        List<double[]> ratios = new ArrayList<>();
+        List<double[]> btcs = new ArrayList<>();
+        int[] wins = new int[names.length];
+        int[] liquidations = new int[names.length];
+        for (LocalDate start = LocalDate.of(2018, 4, 1); !start.plusMonths(MONTHS).isAfter(LocalDate.of(2026, 11, 1));
+             start = start.plusMonths(3)) {
+            Instant from = start.atStartOfDay(ZoneOffset.UTC).toInstant();
+            Instant to = start.plusMonths(MONTHS).atStartOfDay(ZoneOffset.UTC).toInstant();
+            double startPrice = priceAt(d1, from);
+            StringBuilder line = new StringBuilder(String.format(Locale.ROOT, "%s %7.0f", start.toString().substring(0, 7), startPrice));
+            double[] ratio = new double[names.length];
+            double[] btc = new double[names.length];
+            for (int v = 0; v < names.length; v++) {
+                Outcome o = run(d1, alerts.get(v), from, to, startPrice);
+                ratio[v] = o.equity() / o.hold();
+                btc[v] = o.btc();
+                liquidations[v] += o.liquidated() ? 1 : 0;
+                line.append(String.format(Locale.ROOT, " | %.4f  %5.0f/%5.0f (%4.2f)  %2d  %3.0f%%  %s",
+                        o.btc(), o.equity(), o.hold(), ratio[v], o.buys(), o.maxDrawdown() * 100,
+                        o.liquidated() ? "TAK" : (o.minLiqDistance() < 1 ? String.format(Locale.ROOT, "%2.0f%%", o.minLiqDistance() * 100) : " - ")));
+            }
+            for (int v = 1; v < names.length; v++) {
+                wins[v] += ratio[v] > ratio[0] + 1e-9 ? 1 : 0;
+            }
+            ratios.add(ratio);
+            btcs.add(btc);
+            System.out.println(line);
+        }
+        System.out.println();
+        for (int v = 0; v < names.length; v++) {
+            final int i = v;
+            double[] r = ratios.stream().mapToDouble(a -> a[i]).sorted().toArray();
+            double meanBtcVsBase = btcs.stream().mapToDouble(a -> a[i] / a[0]).average().orElse(Double.NaN);
+            System.out.printf(Locale.ROOT, "%-10s kapitał/hold: średnio %.3f, mediana %.3f, najgorzej %.3f · BTC vs baza %.3f · lepszy od bazy w %d z %d okien · likwidacje %d%n",
+                    names[v], Arrays.stream(r).average().orElse(Double.NaN), r[r.length / 2], r[0], meanBtcVsBase,
+                    wins[v], r.length, liquidations[v]);
+        }
+    }
+
+    static List<Alert> buys(AccumulationFilterBacktest.Data d, Function<Bar, AccumulationRule.Gate> gate) {
+        var r = new MomentumAccumulationSimulator(AccumulationFilterBacktest.BASE).run(d.bars().get(Timeframe.M5),
+                d.bars().get(Timeframe.M15), d.bars().get(Timeframe.H4), gate);
+        return r.buys().stream().map(b -> new Alert(b.time().toInstant(), true, b.price())).toList();
+    }
+
+    static List<Alert> sales(AccumulationFilterBacktest.Data d) {
+        var r = new MomentumAccumulationSimulator(new Config(-40, -40, 1, 3)).run(SignalMirror.bars(d.bars().get(Timeframe.M5)),
+                SignalMirror.bars(d.bars().get(Timeframe.M15)), SignalMirror.bars(d.bars().get(Timeframe.D1)));
+        return r.buys().stream().map(b -> new Alert(b.time().toInstant(), false, 1 / b.price())).toList();
+    }
+
+    static List<Alert> merge(List<Alert> buys, List<Alert> sales) {
+        List<Alert> all = new ArrayList<>(buys);
+        all.addAll(sales);
+        // a sale first at the same instant, like the dry run
+        all.sort(Comparator.comparing(Alert::time).thenComparing(a -> a.buy()));
+        return all;
+    }
+
+    static Outcome run(List<Bar> d1, List<Alert> alerts, Instant from, Instant to, double start) {
+        AccumulationLedger.Settings plan = new AccumulationLedger.Settings(500, start * 0.4, start * 0.6, 0.7, 2.0, 0.2,
+                2.5, 0.1095, 30, 0.0125, 10, List.of(new AccumulationLedger.TopUp(start * 0.7, 500)),
+                AccumulationLedger.SellMode.REPAY_LOAN);
+        AccumulationLedger ledger = new AccumulationLedger(plan, AccumulationLedger.State.start(500, from));
+        double holdBtc = 500 / start;
+        double topUpPrice = Double.NaN;
+        int ai = 0;
+        while (ai < alerts.size() && alerts.get(ai).time().isBefore(from)) {
+            ai++;
+        }
+        double peak = 500;
+        double maxDd = 0;
+        double minLiqDistance = 1;
+        int sales = 0;
+        for (Bar day : d1) {
+            Instant open = day.openTime().toInstant();
+            Instant close = day.closeTime().toInstant();
+            if (close.isBefore(from) || !open.isBefore(to)) {
+                continue;
+            }
+            while (ai < alerts.size() && !alerts.get(ai).time().isAfter(close)) {
+                Alert a = alerts.get(ai++);
+                if (ledger.state().liquidated()) {
+                    continue;
+                }
+                if (a.buy()) {
+                    if (ledger.topUp(a.price()).isPresent()) {
+                        holdBtc += 500 / a.price();
+                        topUpPrice = a.price();
+                    }
+                    ledger.buy(a.price(), a.time());
+                } else if (ledger.sell(a.price(), a.time()).done()) {
+                    sales++;
+                }
+            }
+            ledger.accrueFunding(day.close(), Duration.ofDays(1));
+            ledger.liquidateIfBelow(day.low(), close);
+            if (!ledger.state().liquidated() && ledger.topUp(day.close()).isPresent()) {
+                holdBtc += 500 / day.close();
+                topUpPrice = day.close();
+            }
+            double liq = ledger.liquidationPrice();
+            if (liq > 0) {
+                minLiqDistance = Math.min(minLiqDistance, (day.low() - liq) / day.low());
+            }
+            double equity = ledger.snapshot(day.close()).equity();
+            peak = Math.max(peak, equity);
+            maxDd = Math.max(maxDd, 1 - equity / peak);
+        }
+        double end = priceAt(d1, to.minusSeconds(1));
+        AccumulationLedger.State st = ledger.state();
+        return new Outcome(st.btc(), ledger.snapshot(end).equity(), holdBtc * end,
+                st.buys() == 0 ? Double.NaN : st.spentUsd() / st.btc(), st.buys(), sales, maxDd, st.liquidated(),
+                minLiqDistance, !Double.isNaN(topUpPrice));
+    }
+
+    static double priceAt(List<Bar> d1, Instant t) {
+        Bar last = d1.getFirst();
+        for (Bar b : d1) {
+            if (b.closeTime().toInstant().isAfter(t)) {
+                break;
+            }
+            last = b;
+        }
+        return last.close();
+    }
+}

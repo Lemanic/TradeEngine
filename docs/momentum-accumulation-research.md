@@ -587,6 +587,37 @@ Pełna tabela: `output/btc_accumulation_filters.csv`.
 pełnym cyklu. **Kolejna iteracja** (TODO.txt): stochastic jako bias, bandy (Bollinger / Keltner) na różnych
 interwałach, dokumentacja masterminda (bias albo całe przeliczenia, odstępy).
 
+### 3.13 Filtry D1 / H12 < −25 na planie ze strefą — prawdziwe alerty, okna 18 miesięcy (2026-12-12)
+
+`AccumulationZoneFilterBacktest`: prawdziwe alerty kupna (baza albo z biasem) i sprzedaży (D1 > M15 > M5) z Binance
+przepuszczone przez księgę wersji na sucho (plan z części 3.11: baza 20%, strata przy przetrwaniu −70%, limit 2x,
+sprzedaż spłaca pożyczkę, funding). Poziomy względem ceny startu okna: koniec strefy −40%, przetrwanie −60%,
+dopłata 500 USD przy −30% (jak 50k → 30k / 20k / 35k). Okna co kwartał od 2018-04, po 18 miesięcy (29 okien,
+nakładają się). Porównanie: kapitał planu / trzymanie (500 USD na starcie + 500 tam, gdzie przyszła dopłata).
+
+| Wariant | Kapitał / hold: średnio | mediana | najgorzej | BTC vs baza | Lepszy od bazy | Likwidacje |
+| --- | --- | --- | --- | --- | --- | --- |
+| **baza** | **0,839** | 0,851 | 0,290 | 1,000 | — | 0 |
+| D1 < −25 | 0,793 | 0,823 | 0,225 | 0,895 | 4 z 29 | 0 |
+| H12 < −25 | 0,839 | 0,863 | 0,260 | 0,965 | 12 z 29 | 0 |
+
+**Wnioski o filtrach:** na planie ze strefą **filtr nie pomaga**. D1 < −25 daje o ~10% mniej BTC i wygrywa z bazą
+tylko w 4 z 29 okien; H12 < −25 wychodzi na zero. Lepszy moment zakupu z części 3.12 (+1,3–1,5 pp przy budżecie
+miesięcznym) nie przenosi się na ten plan: mniej alertów oznacza, że część spadku przechodzi bez zakupu, a plan nie
+dokupuje powyżej ostatniego zakupu, więc po odbiciu tych poziomów już nie odrabia. **Zostaje baza bez filtra.**
+
+**Ważniejszy wniosek o samym planie:** w przesuwanych oknach 2018–2026 plan ma średnio **84% wyniku trzymania**.
+- Wygrywa (1,10–1,34× hold) w oknach, w które wpadł głęboki spadek: start 2018, 2019-07 … 2020-01, 2021-07 — wtedy
+  budżet zostaje wydany nisko.
+- Przegrywa wyraźnie (0,3–0,6× hold) w oknach samej hossy: 2019-01, 2020-04 … 2020-10, 2023 — plan kupuje 1–3
+  razy i siedzi w gotówce, bo czeka na spadek, który nie przychodzi.
+- Okno 2021-04 (start 58,7k, spadek do ~17,6k = −70%, czyli **pod poziomem przetrwania −60%**): kapitał 237 USD
+  wobec 414 przy trzymaniu, do likwidacji zostało **2%**. Przebicie założonego poziomu przetrwania jest realne.
+
+To zgodne z budową planu (część 3.11): to zakład na głęboki spadek. Startujemy przy ~47–50k po spadku z 126k, więc
+okno nie zaczyna się „w środku hossy”, ale jeśli rynek od razu odbije, plan przegra z trzymaniem — tak jak w tych
+oknach. Okna nakładają się i są na Binance, a dopłata i likwidacja liczone na świecach dziennych — to przybliżenie.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -725,6 +756,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Okna 2–3 lat (3.6) — **stara reguła** | `git checkout 9c66987`, potem `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
+| Filtry na planie ze strefą, okna 18 mies. (3.13) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest` |
 | Filtry: bias wt1 i odstępy (3.12) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationFilterBacktest` (~5 min, dane `data/binance/btcusdt_m5.csv`) |
 | Strefa 30–40k, przetrwanie 20k (3.11) | `cd scripts/accumulation && python3 zone_plan.py` |
 | Wybrany plan B, limit 3x, stopy (3.10) | `cd scripts/accumulation && python3 plan_b_3x.py` |
