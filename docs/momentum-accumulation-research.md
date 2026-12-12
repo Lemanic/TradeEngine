@@ -470,6 +470,11 @@ Ten sam plan, różny tylko limit lewara. W każdej komórce: kapitał na dnie /
 - 3x zyskuje (+28% przy 50k) tylko wtedy, gdy cena naprawdę dojdzie do 20–21k. Przy dnie 22k różnica to +3%.
 - 2x przeżywa bez stopu nawet 12k i po powrocie do 50k ma prawie ten sam wynik (2 393). 3x ginie przy 14,1k.
 - Przy 2x stop może leżeć nisko (np. 12k) albo w ogóle zbędny przed 11k, więc znika problem wyrzucenia przez knot.
+- Kompromis 2,5x: likwidacja ~12,9k; przy dnie 20k 2 775 po powrocie do 50k (+15% wobec 2x); przy 14k zostaje 82 USD,
+  przy 12k likwidacja.
+- Rachunek zakładu 3x wobec 2x: przy dnie ~20k zysk +671 USD (przy 50k); przy zejściu do 12–14k strata pozycji wartej
+  po odbiciu ~2 400 USD. 3x opłaca się, jeśli szansa zejścia poniżej ~14k (po dojściu do 20k) jest mniejsza niż ok. 1 do 4.
+- Zalecenie (2026-12-12): **2x** na start; 2,5–3x dopiero po wersji na sucho.
 
 ## 4. Co wiemy, a czego nie
 
