@@ -871,6 +871,37 @@ związek: w mocnych miesiącach lepiej sprzedawać wyżej (0,47), ale tego nie w
 Wykres: artefakt „Miesięczne optima parametrów”; Pine z sygnałami optimów po fakcie
 `output/btc_monthly_optima_h8_m10_m5_sell_h12_m10_m5.pine` (do nałożenia na stałe progi).
 
+### 3.23 Trzeci wariant na interwałach masterminda: ile alertów miesięcznie (2026-12-12)
+
+Ta sama reguła wt1 (kontekst > okno > wejście, sprzedaż lustrzanie) na jego interwałach „dziennych setupów” M10–H1:
+kontekst H1/M30/M20, okno M10…M30, wejście M5 lub M10, progi −50…−20 (sprzedaż te same z +), odstęp 1% lub bez
+(`AccumulationMastermindTimeframesBacktest`, `output/btc_accumulation_mastermind_timeframes.csv`). Hossa 2022-07 →
+2025-10; jakość jak zawsze — nad medianą 300 losowych zestawów, pakiet dopasowany do liczby sygnałów wariantu.
+Alerty = zakupy + sprzedaże na miesiąc (on liczy transakcje; jego 50–200).
+
+| Wariant | Alerty / mies. | 2026 / mies. | Zakup nad los. | Sprzedaż nad los. |
+| --- | --- | --- | --- | --- |
+| obecna najlepsza H8>M10>M5 / H12>M10>M5 | 9,8 | 10,9 | **+4,53** | **+3,47** |
+| na sucho H4>M15>M5 / D1>M15>M5 | 9,4 | 8,6 | +4,24 | +3,07 |
+| H1>M10>M5 −50/−50, odstęp 1% | 35 | 37 | +1,82 | +1,26 |
+| **H1>M10>M5 −50/−50, bez odstępu** | **53** | 60 | **+1,91** | +1,30 |
+| H1>M15>M5 −40/−40, bez odstępu | 70 | 77 | +1,45 | +1,07 |
+| H1>M10>M5 −40/−40, bez odstępu | 86 | 94 | +1,48 | +1,03 |
+| M30>M15>M5 −50/−50, 1% | 63 | 63 | +1,24 | +0,78 |
+| M20>M10>M5 −50/−50, 1% | 97 | 97 | +0,88 | +0,72 |
+| H1>M10>M5 −30/−30, bez odstępu | 118 | 125 | +1,18 | +0,73 |
+| M30>M10>M5 −30/−30, bez odstępu | 173 | 179 | +0,74 | +0,54 |
+| M20>M10>M5 −20/−20, bez odstępu | 275 | 281 | +0,52 | +0,36 |
+
+**Wnioski:** jego zakres 50–200 łatwo osiągnąć — wystarczy kontekst H1 i progi −50…−30 bez odstępu, albo M30/M20
+jako kontekst. Każdy wariant jest nadal lepszy od losowego, ale przewaga na sygnał spada 2–8× wobec swingowej pary,
+i to tym mocniej, im więcej alertów (płytsze progi, niższy kontekst). Najlepszy w jego zakresie: **H1 > M10 > M5
+−50/−50 bez odstępu, ~53 alerty/mies., +1,9 / +1,3 pp** — kontekst H1 wygrywa z M30 i M20 przy każdej liczbie alertów,
+zgodnie z jego „M10–H1 = dzienne setupy”. Liczby w 2026 (spadki) są takie same jak w hossie, więc to częstotliwość
+samego wskaźnika, nie fazy rynku. Zastrzeżenie: „nad losowymi” mierzy cenę zakupu względem DCA, a nie wynik transakcji
+z TP/SL jak u niego — do porównania z jego +20–40% miesięcznie trzeba by policzyć te alerty jako transakcje
+(wejście, wyjście na sygnale przeciwnym / TP, SL w %), to osobny krok projektu masterminda.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1012,6 +1043,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Alerty na interwałach masterminda (3.23) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMastermindTimeframesBacktest` |
 | Miesięczne optima progów (3.22) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMonthlyOptimaBacktest`, potem `AccumulationMonthlyOptimaPineExport` |
 | Fale zakotwiczone w 1. sygnale (3.21) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=anchored` |
 | Limit zagrań od ostatniego TP (3.20) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=waves` |
