@@ -26,6 +26,7 @@ Jedno miejsce na to, co wyszło z badań i rozmów. Gdzie jest reszta:
    Przebicie dna oznacza likwidację (szczegóły w części 3.7). Plan „likwidacja 30k, dopłata przy 35k” wypada gorzej
    niż budżet do dna 20k za te same pieniądze (część 3.8).
    Parametry (część 3.9): strata na dnie −50% (większa jest gorsza), limit lewara 2x albo 3x, stop pod dnem.
+   **Wybrany plan (część 3.10):** 500 + 500 przy 35k, dno 20k, limit 3x, stop 16–17k na zamknięciu D1.
 6. **Minimalne konto: ok. 300–400 USD**, żeby żadna transakcja nie spadła poniżej minimum Hyperliquid (10 USD).
 7. **Wersja na sucho działa na prodzie od 500 USD** (alerty w Telegramie, bez zleceń). **Na prawdziwe pieniądze
    obecna reguła core się nie nadaje**, trzeba najpierw zmienić definicję core albo sposób ustalania wielkości zakupu.
@@ -398,6 +399,57 @@ Plan B: 500 USD teraz, 500 USD dopłaty przy 35k, założone dno 20k, strata na 
 To dalej model, nie backtest na historii. Przed prawdziwymi pieniędzmi ta reguła wielkości zakupu powinna przejść
 przez wersję na sucho (część 6).
 
+### 3.10 Wybrany plan: B z limitem 3x (2026-12-12)
+
+Decyzja: wierzymy w dno 20k i zakładamy, że go nie dotkniemy, ale liczymy też zejście do 12k.
+Parametry:
+- 500 USD teraz, 500 USD dopłaty przy 35k;
+- założone dno 20k;
+- strata na dnie −50%;
+- limit lewara przy zakupie 3x.
+
+Skrypt: `scripts/accumulation/plan_b_3x.py`. Kapitał w USD, „→50k” to powrót ceny do 50k po danym dnie:
+
+| Dno | BTC | Średnia | Lewar na dnie | Likwidacja | Na dnie | → 50k | → 100k | Hold: dno / 50k / 100k |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 35k | 0,0052 | 40 688 | 0,2x | brak | 970 | 1 047 | 1 305 | 850 / 1 214 / 2 429 |
+| 30k | 0,0157 | 34 599 | 0,5x | brak | 925 | 1 238 | 2 021 | 729 / 1 214 / 2 429 |
+| 25k | 0,0345 | 30 097 | 1,1x | 1 351 | 817 | 1 681 | 3 408 | 607 / 1 214 / 2 429 |
+| **22k** | 0,0649 | 26 641 | 2,1x | 11 555 | 688 | **2 506** | **5 752** | 534 / 1 214 / 2 429 |
+| **20k** | 0,0850 | 25 320 | 3,2x | 13 920 | 531 | **3 080** | **7 328** | 486 / 1 214 / 2 429 |
+| 18k | 0,0850 | 25 320 | 4,3x | 13 984 | 356 | 3 075 | 7 322 | 437 / 1 214 / 2 429 |
+| 16k | 0,0850 | 25 320 | 7,5x | 14 041 | 181 | 3 070 | 7 318 | 389 / 1 214 / 2 429 |
+| 14k | likwidacja przy ~14,1k | | | | 0 | 0 | 0 | 340 / 1 214 / 2 429 |
+| 12k | likwidacja przy ~14,1k | | | | 0 | 0 | 0 | 291 / 1 214 / 2 429 |
+
+**Stop pod dnem.** Stop chroni przed 14k i 12k, ale jeśli cena zejdzie tylko na chwilę pod stop i wróci, stop
+zamyka pozycję tuż przed odbiciem:
+
+| Stop | Zostaje po stopie | Dno 18k, potem 50k | Dno 16k, potem 50k | Dno 12k |
+| --- | --- | --- | --- | --- |
+| 19k | 444 | 444 (stop) | 444 (stop) | 444 |
+| 18k | 356 | 356 (stop) | 356 (stop) | 356 |
+| 17k | 269 | 3 075 | 269 (stop) | 269 |
+| 16k | 181 | 3 075 | 181 (stop) | 181 |
+| 15k | 93 | 3 075 | 3 070 | 93 |
+
+**Podsumowanie planu:**
+- **Dno 25–35k:** wynik nie gorszy niż hold, a przy 25k już lepszy. Bot kupuje mało, lewar do 1,1x, likwidacji
+  praktycznie brak.
+- **Dno 20–22k (scenariusz, w który wierzymy):** 2–3,5× wynik holda po powrocie do 50k (2 506–3 080 zamiast 1 214)
+  i 2,4–3× przy 100k. Lewar na dnie 2–3x, likwidacja 30–40% niżej.
+- **Dno 16–18k:** pozycja żyje (lewar 4–7,5x), a po powrocie do 50k wynik jest taki sam jak przy dnie 20k,
+  jeśli stop jej nie zamknie.
+- **Dno 14k i niżej:** bez stopu likwidacja, czyli 0 USD; hold ma wtedy 291–340. Ze stopem zostaje 93–444,
+  zależnie od poziomu stopu.
+- **Wybór stopu to wybór między ochroną a przetrwaniem „knota”.** Stop 18k zostawia 356 USD (−64% z 1 000), ale
+  wyrzuca przy zejściu do 16–18k. Stop 16k zostawia 181 USD i przeżywa 17k. Stop 15k przeżywa nawet 16k, ale
+  zostawia tylko 93 USD. Rozsądny środek: **16–17k**, czyli 15–20% pod dnem, na zamknięciu świecy D1, a nie na
+  samym knocie.
+
+Model jest uproszczony: sygnał co 2,5%, stop wypełniony dokładnie na swoim poziomie (bez poślizgu), funding 11%
+rocznie. Przed prawdziwymi pieniędzmi plan ma przejść przez wersję na sucho.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -453,6 +505,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Okna 2–3 lat (3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
+| Wybrany plan B, limit 3x, stopy (3.10) | `cd scripts/accumulation && python3 plan_b_3x.py` |
 | Likwidacja 30k, dopłata przy 35k (3.8) | `python3 scripts/accumulation/topup_scenarios.py` (argument: miesiące spadku 50k → 20k, domyślnie 3,5) |
 
 Okresy siatki ustawia się przez `-Daccumulation.periods=NAZWA=RRRR-MM:RRRR-MM,...`.
