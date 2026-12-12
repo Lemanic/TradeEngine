@@ -3,12 +3,14 @@ package pl.tradeengine;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import pl.tradeengine.config.AccumulationDryRunProperties;
 import pl.tradeengine.config.MarketDataProperties;
 import pl.tradeengine.config.PortfolioProperties;
 import pl.tradeengine.config.StrategyProperties;
 
 @SpringBootApplication
-@EnableConfigurationProperties({StrategyProperties.class, PortfolioProperties.class, MarketDataProperties.class})
+@EnableConfigurationProperties({StrategyProperties.class, PortfolioProperties.class, MarketDataProperties.class,
+        AccumulationDryRunProperties.class})
 public class TradeengineApplication {
 
 	static void main(String[] args) {

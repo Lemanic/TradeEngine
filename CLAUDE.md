@@ -330,6 +330,67 @@ CandleCollectionService (M5 closed, gap fill, warm-up)  →  PriceAlertService.c
 
 Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** deploying the jar.
 
+### Momentum accumulation dry run (Telegram, no orders)
+
+`accumulation.dry-run.enabled` (on in prod) runs the momentum accumulation strategy researched on branch
+`momentum-accumulation` on live Hyperliquid candles: buy signals H4 > M15 > M5 (wt1 below −60/−50), sell
+signals D1 > M15 > M5 (above +40/+40), a virtual perp account sized by the **floor budget** — the plan in
+`docs/momentum-accumulation-research.md` part 5: 500 USD + 500 USD at 35k, buying zone down to 30k (`target-price`),
+survival floor 20k with at most −70% of the deposits there (`floor-price`, `loss-at-floor`), a 30% base on the first
+buy, 2x cap at purchase, a sale only repays the loan, no stop — and a Telegram
+message per buy, sale, zone, top-up, liquidation warning and liquidation. **It places no orders.** The plan towards a
+bot on a Hyperliquid sub-account is in `TODO.txt`.
+
+```
+CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → AccumulationDryRunService
+    → AccumulationRule ×2 (buy; sell on mirrored candles) → AccumulationLedger → NotificationPublisher
+                                                          → AccumulationLedgerStore (JSON file)
+                                                          → AccumulationTradeRepository (table)
+```
+
+- **One rule for backtest and live.** `domain/accumulation/AccumulationRule` is the state machine;
+  `backtest/accumulation/MomentumAccumulationSimulator` only replays history through it. Selling is the same
+  rule on mirrored candles (`Bar.mirrored()`: prices 1/p, wt negated, crosses swapped).
+- **Order matters**: at one instant the entry candle must come before window and context — the
+  non-repainting order, and the order `CandleCollectionService` emits (M5, then the timeframes built from it).
+  The warm-up replays the merged histories in that order, so a restart continues the cycle it was in;
+  `AccumulationDryRunServiceTest` cuts the warm-up inside a cycle to pin that (a dry run without the replay
+  fails it).
+- **The account lives in a JSON file** (`state-file`, relative to the working directory, git-ignored). A broken
+  file stops the start rather than resetting the account; delete it to start over. The rules' state is never
+  stored: it comes back from the candles.
+- **History goes to the table `accumulation_dry_run_trade`**: every signal acted on, executed or skipped (cap
+  full, nothing above the core) with its reason, plus the account after it. A sale's wt1 is stored with its
+  real sign. A failed write is logged and never stops the run — the JSON file, not the table, is the account.
+- **Zones are announced too**: a buy or sell cycle opening (🟦 / 🟧) or closing (⬜, with its trades and the account)
+  on a context close. Detected by cycle **number**, not by `inCycle()` — one context close can end a cycle and start
+  the next, which happens on real BTC H4 (the test fails with the `inCycle` version). Sent after the trades of that
+  instant, because a buy on the closing candle still belongs to the cycle; real data has no such buy, so that order is
+  pinned only by the code.
+- Signals and zone changes from candles closed longer than `max-signal-delay` ago (a gap filled late) are logged, not
+  acted on.
+- **Only the one `symbol`, and outside the strategy mutes**: it is not a `Scenario` and sends through
+  `NotificationPublisher`, not `AlertDispatchService`, so the dashboard neither lists nor mutes it. Off is
+  `ACCUMULATION_DRYRUN_ENABLED=false`. The table keeps `core_btc_after` (always 0 now) and stores the leverage
+  in `exposure_after` — the schema did not change, so prod needs no migration for the switch.
+- **Not a bean**, like the shadow `DoubleDivergenceScenario`: a second `ClosedCandleListener` bean would break
+  injection into `CandleCollectionService`. Built in `MarketDataConfig`; a symbol that is not a collected
+  market stops the start.
+- `AccumulationDryRunServiceTest` runs on real BTC candles from `data/btc_m5.csv` and is **skipped** where that
+  git-ignored file is missing.
+- **The account moves on every closed M5 candle, signal or not**: funding on the whole position, a virtual
+  liquidation at the candle low (maintenance 1.25%; the account is then zero and blocked), planned top-ups. Unlike
+  signals, these apply to late candles too — a top-up during a gap is real money.
+- **A buy pays for every 2.5% level the price fell since the last buy** (counted down to the target, priced by the
+  loss down to the survival floor), not per signal, so the sizing follows the price however few signals come.
+  `AccumulationLedgerTest` pins it to `scripts/accumulation/zone_plan.py` (within 1%) and, with the target at the
+  floor, to `topup_scenarios.py` (within 3%) — the models the decisions were made on; change them together.
+- No fees, no slippage. The state file changed format with the floor budget, hence its new default name
+  `accumulation-floor-budget.json`; a file of the old 20%/core rule stops the start (`usuń plik`).
+
+Prod runs `ddl-auto: validate` and the entity is scanned whether the flag is on or off, so run
+`sql/accumulation_dry_run_trade_schema.sql` **before** deploying the jar.
+
 ## Portfolio module
 
 Hourly snapshots of a crypto portfolio plus a read API for the dashboard. Independent of the
