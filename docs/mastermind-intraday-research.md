@@ -71,14 +71,21 @@ Jego skrót: M10–H1 = dzienne setupy, H4 = faza rynku, D1 = gdzie jesteśmy, W
 Zakres badań: **2022-07 → 2025-10** (cała ostatnia hossa z marginesem), źródło CRYPTO:BTCUSD z TradingView jak
 w akumulacji; Binance BTCUSDT M5 (2017-08 → 2026-11, w `data/binance/`) jako drugie źródło i do dłuższej historii.
 
-| Co | Mamy | Brakuje |
-| --- | --- | --- |
-| CRYPTO:BTCUSD M5 | 2022-08-29 → 2026-11-21, bez dziur | **2022-06-01 → 2022-08-30** (lipiec–sierpień + miesiąc na rozgrzewkę) |
-| M10, M15, M20, M30, H1, H3, H4 | składane z M5 (resampler) | eksport kontrolny M10, M20 i H3 (np. 2 tygodnie), żeby sprawdzić wyrównanie z TradingView — jak kiedyś H1/H4/D1 |
-| D1, W1, MN | D1 z M5 od 2022-08; Binance D1 od 2017 | **CRYPTO:BTCUSD D1 od 2017** — rozgrzewka wskaźników na W1 / MN (np. stochastic 14 na MN = ponad rok) |
+Stan po dostawie z 2026-12-12 (`data/1212/`, sklejone `scripts/data/tv_candles.py`):
+
+| Co | Plik | Zakres | Sprawdzenie |
+| --- | --- | --- | --- |
+| CRYPTO:BTCUSD M5 | `data/btc_m5.csv` | **2022-04-28 → 2026-11-21**, bez dziur | 3 nowe kawałki bez dziur; zakładki (361, 222, 16 128 świec) identyczne z istniejącym plikiem |
+| M10, M20, H3 | składane z M5 | jak M5 | identyczne z eksportami TradingView: M10 20 160, M20 21 240, H3 9 937 świec, 0 różnic |
+| M15, M30, H1, H4, W1, MN | składane z M5 | jak M5 | M15 / H1 / H4 sprawdzone wcześniej przy akumulacji |
+| CRYPTO:BTCUSD D1 | `data/btc_d1.csv` | **2018-09-06 → 2026-12-11** | z M5 identyczne z eksportem na 1 667 wspólnych dniach |
+
+Zakres badań 2022-07 → 2025-10 jest pokryty w całości, z marginesem (M5 od 2022-04-28, D1 od 2018). Poprzedni
+`btc_m5.csv` (od 2022-08-29) leży jako `data/btc_m5.before-20261212.csv`; wyniki akumulacji za 2023–26 po
+sklejeniu identyczne (siatka przeliczona ponownie: te same liczby).
 
 ## Status
 
-- [ ] dane (powyżej)
+- [x] dane (powyżej) — 2026-12-12
 - [ ] resampler badawczy M10 / M20 / H3 / MN + kontrola zgodności z eksportami TradingView
 - [ ] punkt 1 (stałe ustawienia) — pierwszy wynik
