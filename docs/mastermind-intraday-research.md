@@ -60,6 +60,13 @@ Jego skrót: M10–H1 = dzienne setupy, H4 = faza rynku, D1 = gdzie jesteśmy, W
 3. **Wariant użytkownika: stałe 30 dni wstecz, przeliczane codziennie** (bez „zimnego startu” na początku miesiąca),
    oraz 7 / 14 / 60 dni — czy 30 to płaskowyż. Miary: wynik na nowych danych, stabilność parametrów z dnia na dzień,
    **pierwsza vs druga połowa miesiąca** (czy jego obserwacja się powtarza i czy okno kroczące ją usuwa).
+3a. **Siatka długości okna w dynamicznym backtestingu** (prośba użytkownika): ile dni wstecz brać do parametryzacji
+   i jak to wypada w liczbach. Długości: jego lista **1, 2, 3, 5, 7, 13, 21, 34, 51** dni plus **30 i 60**; każda
+   w dwóch odmianach — **kroczące** (zawsze N dni wstecz) i **jak u niego** (start z N dni, okno rośnie do końca
+   miesiąca, reset co miesiąc). Dla każdej: parametry z okna → następny dzień, walk-forward przez cały zakres.
+   Tabela wynikowa: zysk / profit factor / obsunięcie na nowych danych, liczba transakcji, stabilność parametrów,
+   pierwsza vs druga połowa miesiąca, porównanie ze stałymi ustawieniami. Szukamy płaskowyżu długości, nie jednej
+   najlepszej wartości — i sprawdzamy, czy jego „3 dni” wygrywają też u nas.
 4. **Filtry z wyższych interwałów wg jego ról:** stochastic 14,3,3 H1 (dokładki), faza rynku H4, stochastic D1 jako
    sygnał nadrzędny, W1 / MN jako szerszy obraz; H3.
 5. **Teza o M5:** u niego szum w mean reversion; w akumulacji momentum M5 jako wejście dawał przewagę (inna
