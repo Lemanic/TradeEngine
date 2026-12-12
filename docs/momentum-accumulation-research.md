@@ -794,8 +794,9 @@ alertami; 500 USD + 500 przy 35k):
 
 **Pomysł użytkownika — limit zagrań od ostatniego TP** (`-Dexec.args=waves`): po każdej sprzedaży nowa fala może
 kupić najwyżej N razy (każdy zakup = równa część gotówki na pozostałe zagrania, **bez lewara**), potem czeka;
-najbliższy alert sprzedaży zamyka falę — całość albo 50% (raz na falę, reszta zostaje jako core), zawsze albo
-tylko z zyskiem. Te same alerty (H4>M15>M5 / D1>M15>M5), okna i wpłaty co plan ze strefą. Kapitał / hold:
+najbliższy alert sprzedaży zamyka falę — całość albo 50% **wszystkich posiadanych BTC** (raz na falę; druga
+połowa zostaje i przechodzi do następnej fali, więc to nie jest stały core), zawsze albo tylko z zyskiem. Każdy
+zakup = gotówka / pozostałe zagrania, więc przy N=3 cała gotówka fali idzie w trzech zakupach. Te same alerty (H4>M15>M5 / D1>M15>M5), okna i wpłaty co plan ze strefą. Kapitał / hold:
 
 | Wariant | Średnio | Mediana | Najgorzej | Najlepiej | Lepszy od planu | Najgorsze obsunięcie | Fale ze stratą |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -815,7 +816,7 @@ Wybrane okna (kapitał / hold): krach i hossa 2019-10: plan 1,31, N=3 50% 0,48, 
   likwidacji; w bessach (2021–22) 1,1–1,6× hold, gdzie plan ze strefą ledwo przeżył.
 - **Koszt: hossa.** Zamknięcie całości na pierwszym TP wyrzuca z rynku na resztę wzrostu (2019–20: 0,15–0,3 holdu
   wobec 1,3 planu). Dlatego pełne zamykanie przegrywa średnio (0,74–0,78).
-- **Najlepszy kompromis: N=3 i sprzedaż 50% raz na falę** (reszta jako core): średnio 0,856 (≥ plan), najgorsze
+- **Najlepszy kompromis: N=3 i sprzedaż 50% raz na falę** (druga połowa przechodzi dalej): średnio 0,856 (≥ plan), najgorsze
   okno 0,48 zamiast 0,32, obsunięcie 70% zamiast 95%, lepszy od planu w 17 z 29 okien. Mniejsze N jest lepsze
   (pieniądze pracują wcześniej); „tylko z zyskiem” zmniejsza straty fal, ale nie poprawia wyniku.
 - To zestaw inny niż plan ze strefą (spot zamiast lewara, sprzedaż w każdej fali), więc do decyzji, czy zastąpić
