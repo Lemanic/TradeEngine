@@ -517,6 +517,30 @@ zakupu, więc liczy się spadek, a nie liczba sygnałów. Dolar kupiony nisko tr
 kupuje więcej — paczki rosną w miarę zbliżania się do dna. Potem przycięcie do limitu 2x; poniżej 10 USD zakup jest
 pomijany, a jego poziomy przechodzą na następny sygnał. Nie kupuje wyżej niż ostatni zakup ani na dnie i niżej.
 
+**Wzór paczki** (kod: `AccumulationLedger.buy`):
+
+```
+budżet  = (gotówka + BTC × dno) − 50% × wszystkie wpłaty − funding pozycji za 30 dni
+           czyli: ile kapitału zostałoby przy cenie dna, ponad połowę wpłat
+poziomy = ile kroków po 2,5% dzieli dwie ceny  (ln(do / od) / ln(0,975))
+udział  = poziomy(ostatni zakup → cena teraz) / poziomy(ostatni zakup → dno)      (maks. 1)
+paczka  = budżet × udział × cena / (cena − dno)
+potem:   paczka ≤ 2 × kapitał − pozycja        (limit 2x, inaczej „przycięte”)
+         paczka < 10 USD → pomiń, poziomy czekają na następny sygnał
+% w wiadomości = paczka / kapitał
+```
+
+Przy pierwszym zakupie „ostatni zakup” to cena o jeden poziom wyżej, więc pierwszy sygnał płaci za jeden poziom.
+Czynnik `cena / (cena − dno)` rośnie przy dnie: przy 50k wynosi 1,7, przy 30k 3, przy 22k 11. Dlatego ten sam
+budżet kupuje niżej kilka razy więcej.
+
+Dwa przeliczenia (500 USD, dno 20k):
+- **Pierwszy sygnał przy 50 000:** budżet = 500 − 250 = 250 USD. Od 51,3k (jeden poziom wyżej) do dna jest ok. 37,2 poziomu, więc
+  udział = 1 / 37,2 = 2,7%. Paczka = 250 × 0,027 × 50 000 / 30 000 ≈ **11 USD = 2,2% kapitału**.
+- **Następny sygnał dopiero przy 45 000:** cena przeszła 4,2 poziomu z 36,2 pozostałych, udział = 11,5%. Budżet
+  po pierwszym zakupie ≈ 243 USD. Paczka ≈ 243 × 0,115 × 45 000 / 25 000 ≈ **50 USD ≈ 10% kapitału**. Mniej
+  sygnałów oznacza większe paczki; suma zależy od spadku ceny, nie od liczby sygnałów.
+
 Przykład na ścieżce 50k → 20k (zakup na każdym poziomie, model z części 3.8):
 
 | Cena | Paczka | % kapitału | Lewar po | Likwidacja |
