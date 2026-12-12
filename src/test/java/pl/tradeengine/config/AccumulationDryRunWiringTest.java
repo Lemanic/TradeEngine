@@ -56,7 +56,7 @@ class AccumulationDryRunWiringTest {
         assertThat(dryRun.getFloorPrice()).isEqualTo(20_000);
         assertThat(dryRun.getTargetPrice()).isEqualTo(30_000);
         assertThat(dryRun.getLossAtFloor()).isEqualTo(0.70);
-        assertThat(dryRun.getBasePositionShare()).isEqualTo(0.20);
+        assertThat(dryRun.getBasePositionShare()).isEqualTo(0.30);
         assertThat(dryRun.getMaxLeverage()).isEqualTo(2.0);
         assertThat(dryRun.getTopUps()).singleElement().satisfies(t -> {
             assertThat(t.getPrice()).isEqualTo(35_000);

@@ -336,7 +336,7 @@ Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** d
 `momentum-accumulation` on live Hyperliquid candles: buy signals H4 > M15 > M5 (wt1 below −60/−50), sell
 signals D1 > M15 > M5 (above +40/+40), a virtual perp account sized by the **floor budget** — the plan in
 `docs/momentum-accumulation-research.md` part 5: 500 USD + 500 USD at 35k, buying zone down to 30k (`target-price`),
-survival floor 20k with at most −70% of the deposits there (`floor-price`, `loss-at-floor`), a 20% base on the first
+survival floor 20k with at most −70% of the deposits there (`floor-price`, `loss-at-floor`), a 30% base on the first
 buy, 2x cap at purchase, a sale only repays the loan, no stop — and a Telegram
 message per buy, sale, zone, top-up, liquidation warning and liquidation. **It places no orders.** The plan towards a
 bot on a Hyperliquid sub-account is in `TODO.txt`.

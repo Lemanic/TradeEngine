@@ -29,7 +29,7 @@ Jedno miejsce na to, co wyszło z badań i rozmów. Gdzie jest reszta:
    **Wybrany plan (część 3.10):** 500 + 500 przy 35k, dno 20k, limit 3x, stop 16–17k na zamknięciu D1.
 6. **Minimalne konto: ok. 300–400 USD**, żeby żadna transakcja nie spadła poniżej minimum Hyperliquid (10 USD).
 7. **Wersja na sucho liczy od 2026-12-12 plan z części 3.11:** zakupy w strefie 50k → 30k, 20k tylko jako poziom
-   przetrwania (strata przy nim maks. 70%), baza 20%, limit 2x, 500 + 500 USD przy 35k, sprzedaż spłaca pożyczkę,
+   przetrwania (strata przy nim maks. 70%), baza 30% (część 3.14), limit 2x, 500 + 500 USD przy 35k, sprzedaż spłaca pożyczkę,
    bez stopu; zasady w części 5. Stara reguła 20% / core 50% nie nadawała się na prawdziwe pieniądze.
 
 ---
@@ -674,7 +674,7 @@ koncie. **Żadnych zleceń** — tylko Telegram. Ustawienia w `config/Accumulati
 | --- | --- |
 | Kapitał startowy | 500 USD |
 | Dopłata | +500 USD, gdy świeca M5 pierwszy raz zamknie się ≤ 35 000 (wirtualnie; wiadomość 💰 „przelej teraz”) |
-| Baza (core) | 20% kapitału od razu przy pierwszym zakupie, ponad jego paczkę |
+| Baza (core) | 30% kapitału od razu przy pierwszym zakupie, ponad jego paczkę (do 2026-12-12 20%; część 3.14) |
 | Strefa zakupów | do 30 000: budżet rozłożony na poziomy od ostatniego zakupu do 30k |
 | Poziom przetrwania | 20 000: przy nim strata maks. 70% wpłat, likwidacja zawsze niżej (w modelu ~13,7k); na nim i niżej bez zakupów |
 | Limit lewara | 2x w chwili zakupu (spadek ceny może go podnieść dalej) |
@@ -690,14 +690,14 @@ nawet gdy cena spada.
 **Ile kupuje.** Budżet = kapitał, który zostałby przy 20k, ponad 30% wpłat. Każdy poziom 2,5% między ostatnim
 zakupem a końcem strefy (30k) dostaje równą część budżetu; sygnał płaci za wszystkie poziomy, które cena przeszła od
 ostatniego zakupu, więc liczy się spadek, a nie liczba sygnałów. Dolar kupiony niżej traci do 20k mniej, więc za ten
-sam budżet kupuje więcej — paczki rosną w drodze w dół. Pierwszy zakup dokłada bazę 20%. Potem przycięcie do limitu
+sam budżet kupuje więcej — paczki rosną w drodze w dół. Pierwszy zakup dokłada bazę 30%. Potem przycięcie do limitu
 2x; poniżej 10 USD zakup jest pomijany, a jego poziomy przechodzą na następny sygnał. Nie kupuje wyżej niż ostatni
 zakup ani przy 20k i niżej; pod 30k wydaje tylko to, co z budżetu zostało.
 
 **Wzór paczki** (kod: `AccumulationLedger.buy`):
 
 ```
-baza    = 20% × kapitał                     (tylko pierwszy zakup, liczona przed paczką)
+baza    = 30% × kapitał                     (tylko pierwszy zakup, liczona przed paczką)
 budżet  = (gotówka + BTC × 20 000) − 30% × wszystkie wpłaty − funding pozycji za 30 dni
            czyli: ile kapitału zostałoby przy 20k, ponad 30% wpłat
 poziomy = ile kroków po 2,5% dzieli dwie ceny  (ln(do / od) / ln(0,975))
@@ -712,24 +712,26 @@ Przy pierwszym zakupie „ostatni zakup” to cena o jeden poziom wyżej, więc 
 Czynnik `cena / (cena − 20 000)` rośnie w dół: przy 50k 1,7, przy 40k 2, przy 32k 2,7.
 
 Dwa przeliczenia (500 USD):
-- **Pierwszy sygnał przy 50 000:** baza = 100 USD. Budżet po bazie = 400 + 0,002 × 20 000 − 150 ≈ 289 USD. Od
-  51,3k do 30k jest ok. 21,2 poziomu, udział 4,7%. Paczka = 289 × 0,047 × 50 000 / 30 000 ≈ 23 USD. Razem
-  **≈ 123 USD = 25% kapitału** (w tym baza 100).
-- **Następny sygnał dopiero przy 45 000:** cena przeszła 4,2 poziomu z 20,2 do 30k, udział 21%. Budżet ≈ 275 USD.
-  Paczka ≈ 275 × 0,21 × 45 000 / 25 000 ≈ **100 USD ≈ 21% kapitału**. Mniej sygnałów oznacza większe paczki; suma
+- **Pierwszy sygnał przy 50 000:** baza = 150 USD. Budżet po bazie = 350 + 0,003 × 20 000 − 150 ≈ 259 USD. Od
+  51,3k do 30k jest ok. 21,2 poziomu, udział 4,7%. Paczka = 259 × 0,047 × 50 000 / 30 000 ≈ 20 USD. Razem
+  **≈ 170 USD = 34% kapitału** (w tym baza 150).
+- **Następny sygnał dopiero przy 45 000:** cena przeszła 4,2 poziomu z 20,2 do 30k, udział 21%. Budżet ≈ 246 USD.
+  Paczka ≈ 246 × 0,21 × 45 000 / 25 000 ≈ **91 USD ≈ 19% kapitału**. Mniej sygnałów oznacza większe paczki; suma
   zależy od spadku ceny, nie od liczby sygnałów.
 
 Przykład na ścieżce 50k → 20k (zakup na każdym poziomie, `zone_plan.py`):
 
 | Cena | Paczka | % kapitału | Lewar po | Likwidacja |
 | --- | --- | --- | --- | --- |
-| 50 000 (1. sygnał) | 123 USD (baza 100 + paczka 23) | 25% | 0,25x | brak |
-| 48 750 → 35 078 | 23–31 USD za poziom | 5–7,5% | do 1x | brak |
-| 35 000 | dopłata +500 USD | | 0,44x | brak |
-| 34 125 → 30 067 | 175–193 USD za poziom | 20–25% | do 1,8x | 13 300 |
-| poniżej 30 000 | 0 — budżet wydany | | sam rośnie do 3x przy 20k | ~13 700 |
+| 50 000 (1. sygnał) | 170 USD (baza 150 + paczka 20) | 34% | 0,34x | brak |
+| 48 750 → 35 078 | 21–27 USD za poziom | 4–7% | do 1x | brak |
+| 35 000 | dopłata +500 USD | | 0,45x | brak |
+| 34 125 → 30 067 | 170–189 USD za poziom | 20–25% | do 1,8x | 13 200 |
+| poniżej 30 000 | 0 — budżet wydany | | sam rośnie do 3x przy 20k | ~13 600 |
 
-Razem 0,0461 BTC za średnio ok. 34 700 USD; przy 20k zostaje ok. 300 USD z 1 000 wpłaconych.
+Razem 0,0454 BTC za średnio ok. 34 900 USD; przy 20k zostaje ok. 300 USD z 1 000 wpłaconych. (Z bazą 20%:
+0,0461 BTC; wynik przy dołku 30k i powrocie do 60k / 100k: 2 131 / 3 948 zamiast 2 160 / 4 006, przy dołku 40k:
+604 / 919 zamiast 603 / 901.)
 
 **Kiedy i ile sprzedaje.** Na sygnale sprzedaży (strefa D1 > +40, okno M15 > +40, szczyt M5) sprzedaje **tylko tyle
 BTC, ile spłaca całą pożyczkę**. Lewar wraca do 1x, likwidacji już nie ma, funding spada, a każdy BTC kupiony za
