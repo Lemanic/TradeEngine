@@ -41,6 +41,9 @@ public class AccumulationPineExporter {
     private static final int VALUES_PER_LINE = 40;
 
     /** {@code layers} names the timeframes, e.g. {@code new Layers("H4", "H1", "M5")}. */
+    /** Numbered labels per side; higher numbers share one „N+” label (TradingView's 64-plot limit). */
+    static final int MAX_NUMBERED = 8;
+
     public record Layers(String context, String window, String entry) {}
 
     public enum Side {
@@ -208,10 +211,13 @@ public class AccumulationPineExporter {
                 w.write("    " + p + f + "0 := array.get(" + p + f + ", " + p + "i)\n");
             }
             w.write("    " + p + "K += 1\n    " + p + "i += 1\n");
-            for (int k = 1; k <= maxNumber; k++) {
-                w.write(String.format(Locale.ROOT, "plotshape(%sN0 == %d, '%s nr %d', %s, %s, %s, text='%d', "
+            // TradingView allows 64 plots per script and a plotshape with text counts double: numbered labels only up
+            // to MAX_NUMBERED, one shared label for the rest (the exact number stays in the data window)
+            for (int k = 1; k <= Math.min(maxNumber, MAX_NUMBERED); k++) {
+                boolean last = k == MAX_NUMBERED && maxNumber > MAX_NUMBERED;
+                w.write(String.format(Locale.ROOT, "plotshape(%sN0 %s %d, '%s nr %s', %s, %s, %s, text='%s', "
                         + "textcolor=color.white, size=size.tiny, display=display.pane)%n",
-                        p, k, s.one, k, s.shape, s.location, s.color, k));
+                        p, last ? ">=" : "==", k, s.one, last ? k + "+" : k, s.shape, s.location, s.color, last ? k + "+" : k));
             }
             Layers l = t.layers();
             w.write("plot(" + p + "C0, '" + s.one + ": cykl nr', display=display.data_window)\n");
