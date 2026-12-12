@@ -281,7 +281,8 @@ market-data:
 
 # Akumulacja momentum na sucho: sygnały ze świec BTC (H4>M15>M5 kupno, D1>M15>M5 sprzedaż),
 # wirtualne konto 1000 USD wg docs/momentum-accumulation-leverage-rules.txt, alerty w Telegramie,
-# ŻADNYCH zleceń. Stan konta w pliku względem katalogu roboczego (bez tabeli w bazie).
+# ŻADNYCH zleceń. Stan konta w pliku względem katalogu roboczego, historia sygnałów w tabeli
+# accumulation_dry_run_trade (sql/accumulation_dry_run_trade_schema.sql przed jarką).
 # Pełna lista ustawień i wartości domyślne: config/AccumulationDryRunProperties.
 accumulation:
   dry-run:
