@@ -10,6 +10,7 @@ A merge refuses to write when two files disagree on a candle they both have.
 """
 import csv
 import datetime as dt
+import os
 import shutil
 import sys
 
@@ -57,15 +58,29 @@ def check(paths):
     return files, ok
 
 
+def finished(path, candles):
+    """An export made during the day ends with a candle still running: drop what closes after the file was written."""
+    written = os.path.getmtime(path)
+    unfinished = [t for t in candles if t + M5 > written]
+    for t in unfinished:
+        del candles[t]
+    if unfinished:
+        print(f"{path}: pominięta niezamknięta świeca {', '.join(ts(t) for t in unfinished)}")
+    return candles
+
+
 def merge(paths):
+    for p in paths:
+        finished(p, load(p))   # report only; check() reloads
     files, ok = check(paths + [TARGET])
     if not ok:
         raise SystemExit("pliki różnią się na wspólnych świecach — nic nie zapisano")
     merged = {}
-    for _, c in files:
-        merged.update(c)
+    for p, c in files:
+        merged.update(c if p == TARGET else finished(p, c))
     g = gaps(merged)
-    backup = TARGET.replace(".csv", f".before-{dt.date.today():%Y%m%d}.csv")
+    # never overwrite an earlier backup: the first one of a day is the file before any merge that day
+    backup = TARGET.replace(".csv", f".before-{dt.datetime.now():%Y%m%d-%H%M}.csv")
     shutil.copyfile(TARGET, backup)
     with open(TARGET, "w", newline="") as f:
         w = csv.writer(f)

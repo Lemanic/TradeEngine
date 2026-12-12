@@ -82,7 +82,7 @@ Stan po dostawie z 2026-12-12 (`data/1212/`, sklejone `scripts/data/tv_candles.p
 
 | Co | Plik | Zakres | Sprawdzenie |
 | --- | --- | --- | --- |
-| CRYPTO:BTCUSD M5 | `data/btc_m5.csv` | **2022-04-28 → 2026-11-21**, bez dziur | 3 nowe kawałki bez dziur; zakładki (361, 222, 16 128 świec) identyczne z istniejącym plikiem |
+| CRYPTO:BTCUSD M5 | `data/btc_m5.csv` | **2022-04-28 → 2026-12-12**, bez dziur (koniec doklejony tego samego dnia, zakładka 15 660 świec identyczna) | 3 nowe kawałki bez dziur; zakładki (361, 222, 16 128 świec) identyczne z istniejącym plikiem |
 | M10, M20, H3 | składane z M5 | jak M5 | identyczne z eksportami TradingView: M10 20 160, M20 21 240, H3 9 937 świec, 0 różnic |
 | M15, M30, H1, H4, W1, MN | składane z M5 | jak M5 | M15 / H1 / H4 sprawdzone wcześniej przy akumulacji |
 | CRYPTO:BTCUSD D1 | `data/btc_d1.csv` | **2018-09-06 → 2026-12-11** | z M5 identyczne z eksportem na 1 667 wspólnych dniach |
