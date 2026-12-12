@@ -209,11 +209,36 @@ Porównane sposoby dokupowania:
 
 **W tym jednym scenariuszu tak, i to wyraźnie.** Warto jednak wiedzieć, skąd się to bierze i ile kosztuje.
 
+**Rachunek: dlaczego wygrywamy.** Kapitał przy cenie P to zawsze:
+
+    kapitał(P) = wpłata + BTC × (P − średnia cena zakupu) − funding   (tu funding ≈ 12 USD za cały spadek)
+
+Strata przy cenie dna D wynosi więc **BTC × (średnia − D)**: każdy BTC kosztuje tyle straty, o ile jest kupiony
+powyżej dna. To jest jedyna liczba, która się liczy.
+
+| | Trzymanie (spot) | Budżet do dna −50%, limit 3x |
+| --- | --- | --- |
+| Średnia cena zakupu | 50 000 | 31 413 |
+| Strata na dnie 25k za każdy BTC | 50 000 − 25 000 = **25 000** | 31 413 − 25 000 = **6 413** |
+| Dopuszczalna strata (połowa z 500 USD) | 250 | 250 |
+| Ile BTC „mieści się” w tej stracie | 250 / 25 000 = **0,0100** | 250 / 6 413 ≈ 0,039 → **0,0346** po fundingu i limicie 3x |
+| Kapitał na dnie 25k | 500 − 250 = **250** | 500 − 0,0346 × 6 413 − 12 ≈ **266** |
+| Kapitał po powrocie do 50k | 500 + 0,0100 × 0 = **500** | 500 + 0,0346 × 18 587 − 12 ≈ **1 132** |
+| Kapitał przy 100k | 500 + 0,0100 × 50 000 = **1 000** | 500 + 0,0346 × 68 587 − 12 ≈ **2 864** |
+
+Trzymanie zużywa cały „budżet bólu” na BTC kupione po 50k, gdzie każdy BTC kosztuje 25 000 straty do dna.
+Budżet do dna wydaje ten sam ból głównie na BTC kupione po 26–32k, gdzie BTC kosztuje kilka tysięcy straty.
+Za tę samą stratę na dnie dostaje ok. 3,5× więcej BTC, a każdy z nich zarabia na odbiciu. Lewar jest tu tylko
+narzędziem: pozwala kupić te BTC nisko, mimo że kapitału jest 500 USD.
+
+Ten sam rachunek pokazuje słabość: poniżej dna każdy dodatkowy 1 000 USD spadku kosztuje budżet 0,0346 × 1 000
+≈ 35 USD, a trzymanie tylko 10 USD. Stąd likwidacja przy 17,5k, a trzymanie przeżywa wszystko.
+
 - **Na dnie boli tak samo.** Budżet −50% z limitem 3x ma na dnie 266 USD, a trzymanie 250 USD: oba tracą mniej
   więcej połowę. Budżet ma jednak 3,5× więcej BTC (0,0346 zamiast 0,0100). Po powrocie do 50k ma 1 132 USD
   zamiast 500 (×2,3), a przy 100k 2 864 zamiast 1 000 (×2,9). Likwidacja wypada przy 17,5k, 30% pod dnem.
 - **Ta przewaga nie pochodzi z sygnałów.** Sygnały dają 1–2% (część 3.1). Cała reszta pochodzi z dwóch rzeczy:
-  1. zakupy są skupione nisko, ze średnią ceną 28,5k zamiast 50k;
+  1. zakupy są skupione nisko, ze średnią ceną 31,4k zamiast 50k;
   2. lewar ok. 3x na dnie.
 - **To zakład na trzy rzeczy naraz:** że dno 20–25k się utrzyma, że przyjdzie szybko (3–4 miesiące) i że
   potem będzie odbicie. Każde z tych założeń ma swój koszt:
