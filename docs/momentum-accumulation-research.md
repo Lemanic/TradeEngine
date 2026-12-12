@@ -902,6 +902,37 @@ samego wskaźnika, nie fazy rynku. Zastrzeżenie: „nad losowymi” mierzy cen�
 z TP/SL jak u niego — do porównania z jego +20–40% miesięcznie trzeba by policzyć te alerty jako transakcje
 (wejście, wyjście na sygnale przeciwnym / TP, SL w %), to osobny krok projektu masterminda.
 
+### 3.24 Najlepsze parametry z kontekstem (biasem) H1 (2026-12-12)
+
+Siatka na kontekście H1 (`AccumulationH1BiasGridBacktest`, `output/btc_accumulation_h1_bias_grid.csv`): okno
+M10/M15/M20/M30, wejście M5 (i M10 pod M20/M30), progi kontekstu i okna −30…−70 co 10, odstęp 0/1%, zakup i sprzedaż —
+600 wariantów. Wybór na 2023–24 (IS), sprawdzenie na 2025-01 → 2026-11 (OOS), jak w pierwszej siatce; ranking po
+płaskowyżu (średnia wariantu i sąsiadów ±10), pakiet dopasowany do liczby sygnałów.
+
+- **Wszystkie 600 wariantów jest nad losowymi także na OOS** (25/25 w każdej rodzinie). Rodziny okna/wejścia różnią się
+  mało (zakup OOS +0,9…+1,3, sprzedaż +1,4…+1,7) — liczy się głównie próg kontekstu.
+- **Głębszy próg kontekstu H1 = mniej alertów i lepszy IS**, ale przy zakupie OOS już nie rośnie:
+
+| Próg kontekstu H1 | Zakupy/mies. | Zakup IS | Zakup OOS | Sprzedaże/mies. | Sprzedaż IS | Sprzedaż OOS |
+| --- | --- | --- | --- | --- | --- | --- |
+| −30 / +30 | 24 | +1,20 | +0,94 | 31 | +0,96 | +1,13 |
+| −40 / +40 | 20 | +1,42 | +0,96 | 26 | +1,08 | +1,30 |
+| −50 / +50 | 15 | +1,70 | +1,23 | 20 | +1,26 | +1,40 |
+| −60 / +60 | 10 | +2,37 | +1,26 | 14 | +1,25 | +1,65 |
+| −70 / +70 | 5 | +3,15 | +1,15 | 8 | +1,38 | +2,30 |
+
+- Najlepszy płaskowyż IS zakupu to brzeg siatki, H1>M10>M5 −70/−70 z odstępem 1% (3 alerty/mies., IS +3,2), ale na
+  OOS +1,1 — tyle co płytsze. **Wybór zakupu: H1>M10>M5 −50/−50 bez odstępu** (~22/mies., IS +1,81, płaskowyż +1,91,
+  OOS +1,46 — najlepszy OOS w swojej częstotliwości i ten sam, który wygrał w 3.23).
+- Sprzedaż korzysta z głębokich progów w obu okresach: **H1>M10>M5 +60/+70 z odstępem 1%** (~9/mies., OOS +2,19) albo,
+  gdy liczy się częstotliwość, +50/+60 (~17/mies., OOS +1,46). Najlepsze są na brzegu siatki (+70), ale dalej to już
+  2–4 alerty miesięcznie, czyli powrót do swingu.
+- Razem ~30–40 alertów/mies. Do jego 50–200 trzeba zejść z progami (np. zakup −40/−50 bez odstępu, ~31/mies.,
+  OOS +1,06; sprzedaż +40/+40, ~30/mies., OOS +1,20) — każdy alert jest wtedy słabszy.
+- Dla porządku: swingowe H4>M15>M5 na tych samych okresach miało OOS +2,04 przy ~5 zakupach/mies. Kontekst H1 daje
+  więcej alertów, ale każdy jest słabszy; to materiał dla projektu masterminda (transakcje z TP/SL), nie zamiennik
+  akumulacji.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1043,6 +1074,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Siatka z kontekstem H1 (3.24) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationH1BiasGridBacktest` |
 | Alerty na interwałach masterminda (3.23) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMastermindTimeframesBacktest` |
 | Miesięczne optima progów (3.22) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMonthlyOptimaBacktest`, potem `AccumulationMonthlyOptimaPineExport` |
 | Fale zakotwiczone w 1. sygnale (3.21) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=anchored` |

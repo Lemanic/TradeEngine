@@ -149,6 +149,10 @@ public class AccumulationMastermindTimeframesBacktest {
         return n;
     }
 
+    static double perMonthAvg(List<Signal> signals, YearMonth from, YearMonth toExclusive) {
+        return Arrays.stream(perMonth(signals, from, toExclusive)).average().orElse(0);
+    }
+
     static int months(YearMonth from, YearMonth toExclusive) {
         return (int) from.until(toExclusive, java.time.temporal.ChronoUnit.MONTHS);
     }
