@@ -42,6 +42,10 @@ public class AccumulationZoneFilterBacktest {
                    boolean liquidated, double minLiqDistance, boolean toppedUp) {}
 
     public static void main(String[] args) throws Exception {
+        if (Arrays.asList(args).contains("anchored")) {
+            anchored();
+            return;
+        }
         if (Arrays.asList(args).contains("waves")) {
             waves();
             return;
@@ -251,6 +255,164 @@ public class AccumulationZoneFilterBacktest {
                     c == 0 ? "" : String.format(Locale.ROOT, " · zamkniętych fal %d, ze stratą %d%%, średnio %+.1f%% na falę",
                             waves[c], Math.round(100.0 * lossWaves[c] / Math.max(1, waves[c])), waveResult[c] / Math.max(1, waves[c]) * 100));
         }
+    }
+
+    /**
+     * Waves anchored at their first buy signal (part 3.21): from it the wave's money is spread over the 2.5% levels so
+     * that it is all in at −30% (no buys lower); it must survive −50%. Spot: no leverage. Leveraged: the floor budget
+     * with the survival floor at −50% keeping 20% of the wave's equity there, cap 2x, funding and liquidation. The
+     * first sale alert after the wave's buys sells {@code reduce} of all BTC and ends the wave; the next buy signal
+     * anchors a new one.
+     */
+    static void anchored() throws Exception {
+        AccumulationFilterBacktest.Data data = AccumulationFilterBacktest.load(Path.of("data/binance/btcusdt_m5.csv"));
+        List<Bar> d1 = data.bars().get(Timeframe.D1);
+        List<Alert> alerts = merge(buys(data, null), sales(data));
+        record V(String name, boolean leveraged, double reduce, double allInAt) {}
+        List<V> vs = List.of(new V("spot, all in -30%, TP -50%", false, 0.5, 0.7), new V("spot, all in -30%, TP -75%", false, 0.75, 0.7),
+                new V("spot, all in -30%, TP -100%", false, 1.0, 0.7), new V("lewar 2x, all in -30%, TP -75%", true, 0.75, 0.7),
+                new V("lewar 2x, all in -30%, TP -100%", true, 1.0, 0.7),
+                new V("spot, all in -20%, TP -50%", false, 0.5, 0.8), new V("spot, all in -15%, TP -50%", false, 0.5, 0.85),
+                new V("spot, all in -10%, TP -50%", false, 0.5, 0.9), new V("spot, all in -10%, TP -75%", false, 0.75, 0.9));
+        List<String> names = new ArrayList<>(List.of("plan ze strefą (baza 30%)", "N=3, sprzedaj 50%"));
+        vs.forEach(v -> names.add(v.name()));
+        int k = names.size();
+        List<double[]> ratios = new ArrayList<>();
+        double[] dd = new double[k];
+        double[] closest = new double[k];
+        Arrays.fill(closest, 1);
+        int[] liquidated = new int[k];
+        System.out.println("kolumny: " + String.join(" | ", names));
+        for (LocalDate start = LocalDate.of(2018, 4, 1); !start.plusMonths(MONTHS).isAfter(LocalDate.of(2026, 11, 1)); start = start.plusMonths(3)) {
+            Instant from = start.atStartOfDay(ZoneOffset.UTC).toInstant();
+            Instant to = start.plusMonths(MONTHS).atStartOfDay(ZoneOffset.UTC).toInstant();
+            double sp = priceAt(d1, from);
+            double[] r = new double[k];
+            Outcome zone = run(d1, alerts, from, to, sp, 0.3);
+            r[0] = zone.equity() / zone.hold();
+            dd[0] = Math.max(dd[0], zone.maxDrawdown());
+            closest[0] = Math.min(closest[0], zone.minLiqDistance());
+            double[] w3 = wave(d1, alerts, from, to, sp, 3, true, 0.5);
+            r[1] = w3[0] / w3[1];
+            dd[1] = Math.max(dd[1], w3[2]);
+            for (int i = 0; i < vs.size(); i++) {
+                double[] o = anchoredRun(d1, alerts, from, to, sp, vs.get(i).leveraged(), vs.get(i).reduce(), vs.get(i).allInAt());
+                r[2 + i] = o[0] / o[1];
+                dd[2 + i] = Math.max(dd[2 + i], o[2]);
+                closest[2 + i] = Math.min(closest[2 + i], o[3]);
+                liquidated[2 + i] += (int) o[4];
+            }
+            ratios.add(r);
+            StringBuilder line = new StringBuilder(String.format(Locale.ROOT, "%s %7.0f |", start.toString().substring(0, 7), sp));
+            for (double x : r) {
+                line.append(String.format(Locale.ROOT, " %5.2f |", x));
+            }
+            System.out.println(line);
+        }
+        System.out.println();
+        for (int c = 0; c < k; c++) {
+            final int i = c;
+            double[] x = ratios.stream().mapToDouble(a -> a[i]).sorted().toArray();
+            long better = ratios.stream().filter(a -> a[i] > a[0] + 1e-9).count();
+            System.out.printf(Locale.ROOT, "%-34s kapitał/hold: średnio %.3f, mediana %.3f, najgorzej %.3f, najlepiej %.3f · lepszy od planu w %d z %d · najgorsze obsunięcie %.0f%% · najbliżej likwidacji %s · likwidacje %d%n",
+                    names.get(c), Arrays.stream(x).average().orElse(Double.NaN), x[x.length / 2], x[0], x[x.length - 1], better,
+                    x.length, dd[c] * 100, c == 1 ? "—" : String.format(Locale.ROOT, "%.0f%%", closest[c] * 100), liquidated[c]);
+        }
+    }
+
+    /** {equity at the end, hold, max drawdown, closest to liquidation (1 = never in debt), liquidated 0/1}. */
+    static double[] anchoredRun(List<Bar> d1, List<Alert> alerts, Instant from, Instant to, double start, boolean leveraged,
+                                double reduce, double allInAt) {
+        final double step = 0.025;
+        final double mm = 0.0125;
+        double cash = 500;
+        double btc = 0;
+        boolean toppedUp = false;
+        double holdBtc = 500 / start;
+        double peak = 500;
+        double maxDd = 0;
+        double closest = 1;
+        boolean dead = false;
+        // the wave: anchor price, its −30% target, −50% floor, the price the next buy counts levels from, equity at its start
+        double anchor = Double.NaN;
+        double ref = Double.NaN;
+        double waveEquity = 0;
+        boolean bought = false;
+        int ai = 0;
+        while (ai < alerts.size() && alerts.get(ai).time().isBefore(from)) {
+            ai++;
+        }
+        for (Bar day : d1) {
+            Instant close = day.closeTime().toInstant();
+            if (close.isBefore(from) || !day.openTime().toInstant().isBefore(to) || dead) {
+                continue;
+            }
+            while (ai < alerts.size() && !alerts.get(ai).time().isAfter(close)) {
+                Alert a = alerts.get(ai++);
+                double p = a.price();
+                if (!toppedUp && p <= start * 0.7) {
+                    toppedUp = true;
+                    cash += 500;
+                    holdBtc += 500 / p;
+                }
+                if (a.buy()) {
+                    if (Double.isNaN(anchor)) {
+                        anchor = p;
+                        ref = p / (1 - step);
+                        waveEquity = cash + btc * p;
+                    }
+                    double target = anchor * allInAt;
+                    double floor = anchor * 0.5;
+                    if (p <= floor || p >= ref) {
+                        continue;
+                    }
+                    double share = p > target ? Math.min(1, Math.log(p / ref) / Math.log(1 - step) / (Math.log(target / ref) / Math.log(1 - step))) : 1;
+                    double usd;
+                    if (leveraged) {
+                        double equity = cash + btc * p;
+                        double reserve = btc * p * 0.1095 * 30 / 365;
+                        double room = cash + btc * floor - 0.2 * waveEquity - reserve;
+                        usd = room > 0 ? Math.min(room * share * p / (p - floor), 2 * equity - btc * p) : 0;
+                    } else {
+                        usd = Math.max(0, cash) * share;
+                    }
+                    if (usd >= 10) {
+                        cash -= usd;
+                        btc += usd / p;
+                        ref = p;
+                        bought = true;
+                    }
+                } else if (bought && btc > 0) {
+                    double qty = btc * reduce;
+                    cash += qty * p;
+                    btc -= qty;
+                    anchor = Double.NaN;
+                    bought = false;
+                }
+            }
+            if (leveraged && btc > 0) {
+                cash -= btc * day.close() * 0.1095 / 365;
+                if (cash < 0) {
+                    double liq = -cash / (btc * (1 - mm));
+                    closest = Math.min(closest, (day.low() - liq) / day.low());
+                    if (cash + btc * day.low() <= mm * btc * day.low()) {
+                        dead = true;
+                        cash = 0;
+                        btc = 0;
+                    }
+                }
+            }
+            if (!toppedUp && day.close() <= start * 0.7) {
+                toppedUp = true;
+                cash += 500;
+                holdBtc += 500 / day.close();
+            }
+            double equity = cash + btc * day.close();
+            peak = Math.max(peak, equity);
+            maxDd = Math.max(maxDd, 1 - Math.min(equity, cash + btc * day.low()) / peak);
+        }
+        double end = priceAt(d1, to.minusSeconds(1));
+        return new double[]{cash + btc * end, holdBtc * end, maxDd, closest, dead ? 1 : 0};
     }
 
     /** {equity at the end, hold, max drawdown, closed waves, closed at a loss, sum of wave returns}. */

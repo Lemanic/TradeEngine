@@ -822,6 +822,31 @@ Wybrane okna (kapitał / hold): krach i hossa 2019-10: plan 1,31, N=3 50% 0,48, 
 - To zestaw inny niż plan ze strefą (spot zamiast lewara, sprzedaż w każdej fali), więc do decyzji, czy zastąpić
   nim plan w wersji na sucho, czy prowadzić obok. Wersja na sucho na razie bez zmian.
 
+### 3.21 Fale zakotwiczone w pierwszym sygnale: all in przy −30%, przetrwanie −50%, mocna redukcja na TP (2026-12-12)
+
+Pomysł użytkownika (`-Dexec.args=anchored`): po sprzedaży czekamy na sygnał kupna; **pierwszy sygnał wyznacza
+poziomy** — do −30% od niego cały kapitał fali rozkładany na poziomy co 2,5% (przy −30% all in, niżej bez
+zakupów), konto ma przeżyć −50%. Pierwszy alert sprzedaży po zakupach mocno redukuje pozycję (50 / 75 / 100%
+wszystkich BTC) i kończy falę. Spot bez lewara albo lewar do 2x (budżet do dna z przetrwaniem −50%, przy nim
+zostaje 20% kapitału fali). Te same okna, alerty i wpłaty. Dla porównania też płytsze „all in”. Kapitał / hold:
+
+| Wariant | Średnio | Mediana | Najgorzej | Najlepiej | Lepszy od planu | Najgorsze obsunięcie |
+| --- | --- | --- | --- | --- | --- | --- |
+| plan ze strefą (baza 30%) | 0,845 | 0,857 | 0,317 | 1,323 | — | 95% |
+| N=3, sprzedaj 50% (3.20) | **0,856** | 0,805 | **0,483** | 1,409 | 17 z 29 | 70% |
+| kotwica, spot, all in −30%, TP −50% | 0,705 | 0,625 | 0,175 | 1,427 | 8 z 29 | 62% |
+| kotwica, spot, all in −30%, TP −100% | 0,693 | 0,634 | 0,128 | 1,516 | 8 z 29 | **58%** |
+| kotwica, lewar 2x, all in −30%, TP −100% | 0,619 | 0,605 | 0,132 | 1,212 | 11 z 29 | 97% |
+| kotwica, spot, all in −20%, TP −50% | 0,731 | 0,643 | 0,208 | 1,309 | 12 z 29 | 66% |
+| kotwica, spot, all in −10%, TP −50% | 0,762 | 0,685 | 0,289 | 1,228 | 14 z 29 | 69% |
+
+**Wnioski:** zakotwiczone fale przegrywają z obu poprzednimi wariantami. Większość fal między dwoma TP to spadki
+dużo płytsze niż 30%, więc budżet rozłożony do −30% jest w chwili TP wydany tylko w małej części — pieniądze
+czekają, a mocna redukcja na TP wyrzuca z rynku na resztę wzrostu (2019–20: 0,13–0,3 holdu). Płytsze „all in”
+pomaga (−10%: 0,76), ale nie dogania N=3 + 50% (0,86). Plusy: najniższe obsunięcie (58% przy spocie i pełnej
+redukcji) i bardzo dobre bessy (2021-04: 1,4–1,5 holdu). Lewar tu szkodzi (97% obsunięcia, 0,62). **Najlepszy
+z badanych wariantów zarządzania ryzykiem zostaje N=3 + sprzedaż 50% (3.20).**
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -963,6 +988,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Fale zakotwiczone w 1. sygnale (3.21) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=anchored` |
 | Limit zagrań od ostatniego TP (3.20) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=waves` |
 | Pary interwałów na planie ze strefą (3.18) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=pairs`; Pine pary: `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationBestPineExport` |
 | Dynamiczne dostrajanie, walk-forward (3.17) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationWalkForwardBacktest [-Dexec.args=binance]` |
