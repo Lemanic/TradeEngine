@@ -847,6 +847,30 @@ pomaga (−10%: 0,76), ale nie dogania N=3 + 50% (0,86). Plusy: najniższe obsun
 redukcji) i bardzo dobre bessy (2021-04: 1,4–1,5 holdu). Lewar tu szkodzi (97% obsunięcia, 0,62). **Najlepszy
 z badanych wariantów zarządzania ryzykiem zostaje N=3 + sprzedaż 50% (3.20).**
 
+### 3.22 Najlepsze progi miesiąc po miesiącu: czy układają się w linię? (2026-12-12)
+
+Pytanie użytkownika: zaczynając od najlepszej pary (zakup H8>M10>M5 −50/−50, sprzedaż H12>M10>M5 +50/+40), w każdym
+miesiącu hossy 2022-07 → 2025-10 znaleźć najlepsze progi w pobliżu (±15 co 5, 49 kombinacji na stronę) i sprawdzić,
+czy te miesięczne optima tworzą schemat (`AccumulationMonthlyOptimaBacktest`). Ocena miesiąca: punkty nad medianą
+300 losowych zestawów sygnałów z tego miesiąca. Środek płaskowyżu = średnia progów 10 najlepszych kombinacji.
+
+| Próg | Obecny | Średnie optimum | Rozrzut | Podobieństwo do poprz. miesiąca | Ze zwrotem poprz. mies. | Ze zwrotem bieżącego mies. |
+| --- | --- | --- | --- | --- | --- | --- |
+| zakup, kontekst H8 | −50 | −47,1 | 8,3 | 0,07 | −0,22 | 0,34 |
+| zakup, okno M10 | −50 | −48,4 | 5,0 | −0,01 | −0,09 | 0,25 |
+| sprzedaż, kontekst H12 | +50 | +50,3 | 8,9 | 0,20 | 0,05 | **0,47** |
+| sprzedaż, okno M10 | +40 | +39,8 | 4,5 | 0,15 | −0,26 | 0,07 |
+
+**Wnioski:** miesięczne optima **nie układają się w linię** — skaczą po całej siatce, a z poprzednim miesiącem łączy
+je 0,0–0,2 (przy ~37 miesiącach przypadek sięga ±0,32). Ze zmiennością i zwrotem poprzedniego miesiąca też nic
+pewnego. Średnia z optimów trafia za to niemal dokładnie w obecne progi — to potwierdza, że stałe ustawienie siedzi
+w środku chmury, a nie na jej brzegu. Obecne progi są w górnej ćwiartce w 12 z 34 miesięcy przy zakupie i 9 z 37 przy
+sprzedaży: w pojedynczym miesiącu prawie zawsze jest coś lepszego, ale co innego za każdym razem. Jedyny wyraźny
+związek: w mocnych miesiącach lepiej sprzedawać wyżej (0,47), ale tego nie wiadomo przed miesiącem. W miesiącu jest
+1–12 sygnałów, więc pojedyncze optimum to głównie szum — ten sam powód, dla którego przegrało dostrajanie z 3.17.
+Wykres: artefakt „Miesięczne optima parametrów”; Pine z sygnałami optimów po fakcie
+`output/btc_monthly_optima_h8_m10_m5_sell_h12_m10_m5.pine` (do nałożenia na stałe progi).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -988,6 +1012,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Miesięczne optima progów (3.22) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMonthlyOptimaBacktest`, potem `AccumulationMonthlyOptimaPineExport` |
 | Fale zakotwiczone w 1. sygnale (3.21) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=anchored` |
 | Limit zagrań od ostatniego TP (3.20) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=waves` |
 | Pary interwałów na planie ze strefą (3.18) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=pairs`; Pine pary: `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationBestPineExport` |
