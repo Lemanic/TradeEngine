@@ -186,7 +186,7 @@ public class AccumulationTimeframeGridBacktest {
     }
 
     /** Candles of {@code d} built from M5 (UTC buckets from the epoch), with WaveTrend, from {@link #SIM_FROM}. */
-    static List<Bar> bars(List<PriceCandle> m5, Duration d) {
+    public static List<Bar> bars(List<PriceCandle> m5, Duration d) {
         long size = d.toMillis();
         WaveTrendIndicator wt = new WaveTrendIndicator(9, 12, 3);
         List<Bar> out = new ArrayList<>();
