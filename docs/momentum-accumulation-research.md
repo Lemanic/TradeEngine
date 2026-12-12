@@ -764,6 +764,21 @@ była dalej od likwidacji (16% vs 3%, kapitał 0,65 vs 0,57 holdu) — pojedyncz
 **Decyzja: wersja na sucho zostaje na obecnej parze** (bez składania M10 w aplikacji); nowa para zostaje jako
 wariant do obserwacji (`output/btc_best_h8_m10_m5_sell_h12_m10_m5.pine`).
 
+### 3.19 Ile alertów dają obie pary (2026-12-12)
+
+CRYPTO:BTCUSD, sygnały reguły (przed decyzją księgi, czyli także te, które plan pominie):
+
+| | Obecna H4>M15>M5 / D1>M15>M5 | Nowa H8>M10>M5 / H12>M10>M5 |
+| --- | --- | --- |
+| Hossa VII 2022 – X 2025: zakupy / strefy zakupu | 4,7 / 3,1 na mies. (14% stref bez zakupu) | 4,5 / 2,2 na mies. (3%) |
+| Hossa: sprzedaże / strefy sprzedaży | 4,7 / 1,3 na mies. | 5,3 / 1,8 na mies. |
+| XI 2025 – XII 2026 (spadek): zakupy / strefy | 5,6 / 3,5 na mies. | 8,2 / 2,8 na mies. |
+| XI 2025 – XII 2026: sprzedaże / strefy | 3,0 / 1,0 na mies. | 2,8 / 1,2 na mies. |
+| Wiadomości w Telegramie (sygnały + otwarcie i zamknięcie stref) | ok. 18 na mies. | ok. 18–19 na mies. |
+
+Transakcji jest mniej niż sygnałów: plan pomija zakupy powyżej ostatniego zakupu i poniżej 10 USD, a sprzedaż
+wykonuje tylko przy pożyczce do spłaty.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
