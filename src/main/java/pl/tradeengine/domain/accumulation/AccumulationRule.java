@@ -143,6 +143,19 @@ public final class AccumulationRule {
         return all;
     }
 
+    /** The running cycle, if any — a copy, its end null. */
+    public Optional<Cycle> current() {
+        return cycle == null ? Optional.empty() : Optional.of(cycle.build(null));
+    }
+
+    /**
+     * The cycle that finished last, if any. A context close can end one cycle and start the next, so a caller watching
+     * for changes compares numbers of both this and {@link #current()}, not {@link #inCycle()}.
+     */
+    public Optional<Cycle> lastFinished() {
+        return finished.isEmpty() ? Optional.empty() : Optional.of(finished.getLast());
+    }
+
     /** Whether a cycle is running now. */
     public boolean inCycle() {
         return cycle != null;

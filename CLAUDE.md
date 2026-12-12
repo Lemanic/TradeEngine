@@ -360,7 +360,16 @@ CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → Accumulat
 - **History goes to the table `accumulation_dry_run_trade`**: every signal acted on, executed or skipped (cap
   full, nothing above the core) with its reason, plus the account after it. A sale's wt1 is stored with its
   real sign. A failed write is logged and never stops the run — the JSON file, not the table, is the account.
-- Signals from candles closed longer than `max-signal-delay` ago (a gap filled late) are logged, not acted on.
+- **Zones are announced too**: a buy or sell cycle opening (🟦 / 🟧) or closing (⬜, with its trades and the account)
+  on a context close. Detected by cycle **number**, not by `inCycle()` — one context close can end a cycle and start
+  the next, which happens on real BTC H4 (the test fails with the `inCycle` version). Sent after the trades of that
+  instant, because a buy on the closing candle still belongs to the cycle; real data has no such buy, so that order is
+  pinned only by the code.
+- Signals and zone changes from candles closed longer than `max-signal-delay` ago (a gap filled late) are logged, not
+  acted on.
+- **Only the one `symbol`, and outside the strategy mutes**: it is not a `Scenario` and sends through
+  `NotificationPublisher`, not `AlertDispatchService`, so the dashboard neither lists nor mutes it. Off is
+  `ACCUMULATION_DRYRUN_ENABLED=false`.
 - **Not a bean**, like the shadow `DoubleDivergenceScenario`: a second `ClosedCandleListener` bean would break
   injection into `CandleCollectionService`. Built in `MarketDataConfig`; a symbol that is not a collected
   market stops the start.

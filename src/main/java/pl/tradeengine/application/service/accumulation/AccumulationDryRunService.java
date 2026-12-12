@@ -44,6 +44,10 @@ import java.util.Set;
  *     <li><b>Live</b>: candles arrive M5 first, then the timeframes built from it at the same instant — exactly the
  *     order the rule needs. A signal from a candle closed more than {@code maxSignalDelay} ago (a gap filled late) is
  *     logged and not acted on, as a real bot could not have acted on it either.</li>
+ *     <li><b>Zones</b>: a cycle opening or closing on a context close sends its own message (the buy zone on e.g. H4,
+ *     the sell zone on D1), after the trades of that instant — a buy at the closing candle still belongs to the
+ *     cycle. The same staleness rule applies; the warm-up announces nothing, the start message says whether a cycle
+ *     is running.</li>
  *     <li>The account survives restarts through {@link AccumulationLedgerStore}; the rules' state comes back from the
  *     candles. Every signal acted on — executed or skipped — is kept as history in {@link AccumulationTradeRepository};
  *     a failed write is logged and never stops the run.</li>
@@ -63,6 +67,12 @@ public class AccumulationDryRunService implements ClosedCandleListener {
     /** A signal and what the ledger did with it. {@code price} is real for both sides. */
     public record Action(boolean buy, Instant time, double price, AccumulationRule.Signal signal, AccumulationLedger.Fill fill) {}
 
+    /**
+     * A buy ({@code buy}) or sell zone that opened or closed at the close of a context candle. {@code price} is that
+     * candle's real close; {@code cycle} is as the rule sees it, i.e. mirrored for a sell zone.
+     */
+    public record Zone(boolean buy, boolean opened, Instant time, double price, AccumulationRule.Cycle cycle) {}
+
     private final Settings settings;
     private final AccumulationLedgerStore store;
     private final AccumulationTradeRepository trades;
@@ -75,6 +85,7 @@ public class AccumulationDryRunService implements ClosedCandleListener {
     private final Map<Timeframe, Instant> lastOpen = new EnumMap<>(Timeframe.class);
     private final Map<Timeframe, List<TimedBar>> warmUpBars = new EnumMap<>(Timeframe.class);
     private final Deque<Action> journal = new ArrayDeque<>();
+    private final Deque<Zone> zones = new ArrayDeque<>();
     private AccumulationLedger ledger;
     private boolean live;
     private double lastPrice = Double.NaN;
@@ -140,15 +151,27 @@ public class AccumulationDryRunService implements ClosedCandleListener {
         if (tf == settings.sell().window()) {
             sellRule.onWindow(bar.mirrored());
         }
+        List<Zone> changed = new ArrayList<>();
         if (tf == settings.buy().context()) {
+            Marks before = Marks.of(buyRule);
             buyRule.onContext(bar);
+            changed.addAll(zoneChanges(true, buyRule, before, bar));
         }
         if (tf == settings.sell().context()) {
+            Marks before = Marks.of(sellRule);
             sellRule.onContext(bar.mirrored());
+            changed.addAll(zoneChanges(false, sellRule, before, bar));
         }
-        // At the same instant the sale goes first: its dollars are then there for the buy.
+        // At the same instant the sale goes first: its dollars are then there for the buy. Zones after both — a buy at
+        // the candle that closes a cycle still belongs to that cycle.
         sale.ifPresent(s -> act(false, s, candle));
         purchase.ifPresent(s -> act(true, s, candle));
+        changed.forEach(z -> announce(z, candle));
+    }
+
+    /** The latest zone openings and closings announced, oldest first. */
+    public List<Zone> zones() {
+        return List.copyOf(zones);
     }
 
     /** The latest actions, oldest first — for tests and a future status command. */
@@ -184,6 +207,31 @@ public class AccumulationDryRunService implements ClosedCandleListener {
             journal.removeFirst();
         }
         publisher.send(DryRunMessages.action(settings, action, ledger.state()));
+    }
+
+    /** A closed cycle first, then an opened one: a single context close can do both. */
+    private static List<Zone> zoneChanges(boolean buy, AccumulationRule rule, Marks before, AccumulationRule.Bar bar) {
+        List<Zone> changed = new ArrayList<>();
+        rule.lastFinished().filter(c -> c.number() != before.finished())
+                .ifPresent(c -> changed.add(new Zone(buy, false, bar.closeTime(), bar.close(), c)));
+        rule.current().filter(c -> c.number() != before.running())
+                .ifPresent(c -> changed.add(new Zone(buy, true, bar.closeTime(), bar.close(), c)));
+        return changed;
+    }
+
+    private void announce(Zone zone, Candle candle) {
+        Duration late = Duration.between(candle.closeTime(), clock.instant());
+        if (late.compareTo(settings.maxSignalDelay()) > 0) {
+            log.info("Akumulacja na sucho: {} strefy {} (cykl {}) z {} bez wiadomości — świeca zamknięta {} temu",
+                    zone.opened() ? "otwarcie" : "zamknięcie", zone.buy() ? "zakupu" : "sprzedaży", zone.cycle().number(),
+                    zone.time(), late);
+            return;
+        }
+        zones.addLast(zone);
+        if (zones.size() > JOURNAL_SIZE) {
+            zones.removeFirst();
+        }
+        publisher.send(DryRunMessages.zone(settings, zone, ledger.snapshot(zone.price())));
     }
 
     private void record(Action a) {
@@ -249,7 +297,7 @@ public class AccumulationDryRunService implements ClosedCandleListener {
             fresh = true;
         }
         ledger = new AccumulationLedger(settings.ledger(), state);
-        publisher.send(DryRunMessages.started(settings, ledger, lastPrice, fresh, how, buyRule.inCycle(), sellRule.inCycle()));
+        publisher.send(DryRunMessages.started(settings, ledger, lastPrice, fresh, how, buyRule.current(), sellRule.current()));
     }
 
     /** WaveTrend on a closed candle; {@code null} for a candle not later than the last one of its timeframe. */
@@ -265,4 +313,12 @@ public class AccumulationDryRunService implements ClosedCandleListener {
     }
 
     private record TimedBar(Timeframe timeframe, AccumulationRule.Bar bar) {}
+
+    /** Numbers of the running and the last finished cycle, 0 for none. */
+    private record Marks(int running, int finished) {
+        static Marks of(AccumulationRule rule) {
+            return new Marks(rule.current().map(AccumulationRule.Cycle::number).orElse(0),
+                    rule.lastFinished().map(AccumulationRule.Cycle::number).orElse(0));
+        }
+    }
 }

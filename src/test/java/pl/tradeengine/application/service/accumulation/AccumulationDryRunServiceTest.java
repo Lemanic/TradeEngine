@@ -7,6 +7,7 @@ import pl.tradeengine.FakeNotificationPublisher;
 import pl.tradeengine.application.service.accumulation.AccumulationDryRunService.Action;
 import pl.tradeengine.application.service.accumulation.AccumulationDryRunService.Settings;
 import pl.tradeengine.application.service.accumulation.AccumulationDryRunService.Side;
+import pl.tradeengine.application.service.accumulation.AccumulationDryRunService.Zone;
 import pl.tradeengine.backtest.accumulation.CandleResampler;
 import pl.tradeengine.backtest.accumulation.MomentumAccumulationSimulator;
 import pl.tradeengine.backtest.accumulation.MomentumAccumulationSimulator.Bar;
@@ -38,6 +39,8 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -139,10 +142,89 @@ class AccumulationDryRunServiceTest {
         warmUpUntil(SPLIT);
         playLiveFrom(SPLIT, Duration.ofSeconds(10));
 
-        assertThat(publisher.sent()).hasSize(service.journal().size() + 1);
+        assertThat(publisher.sent()).hasSize(1 + service.journal().size() + service.zones().size());
         assertThat(publisher.sent()).anyMatch(m -> m.contains("KUP (na sucho)") && m.contains("20% kapitału")
                 && m.contains("konto: kapitał"));
         assertThat(publisher.sent()).anyMatch(m -> m.contains("SPRZEDAJ (na sucho)"));
+    }
+
+    @Test
+    void zonesOpenAndCloseExactlyWhereTheBacktestsCyclesStartAndEnd() {
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        for (boolean buy : List.of(true, false)) {
+            List<MomentumAccumulationSimulator.Cycle> cycles = backtest(!buy).cycles();
+            List<String> expectedOpened = cycles.stream().filter(c -> c.start().toInstant().isAfter(SPLIT))
+                    .map(c -> c.number() + "@" + c.start().toInstant()).toList();
+            List<String> expectedClosed = cycles.stream().filter(c -> c.end() != null && c.end().toInstant().isAfter(SPLIT))
+                    .map(c -> c.number() + "@" + c.end().toInstant()).toList();
+
+            assertThat(zoneMarks(buy, true)).as(buy ? "buy zones opened" : "sell zones opened").isNotEmpty()
+                    .isEqualTo(expectedOpened);
+            assertThat(zoneMarks(buy, false)).as(buy ? "buy zones closed" : "sell zones closed").isNotEmpty()
+                    .isEqualTo(expectedClosed);
+        }
+    }
+
+    @Test
+    void everyTradeOfAZoneIsAnnouncedBetweenItsOpeningAndItsClosing() {
+        // (A buy on the very candle that closes a zone — announced before the closing — does not occur in this
+        // half-year, so the order at one instant is not pinned here; it is the order of the calls in onClosed.)
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        List<String> sent = publisher.sent();
+        for (Zone z : service.zones()) {
+            int zoneAt = indexOf(sent, z);
+            service.journal().stream().filter(a -> a.buy() == z.buy() && a.signal().cycle() == z.cycle().number())
+                    .forEach(a -> assertThat(sent.indexOf(sent.stream().filter(m -> m.contains(z.buy() ? "KUP" : "SPRZEDAJ")
+                            && m.contains("cykl " + a.signal().cycle() + " · " + (a.buy() ? "zakup " : "sprzedaż ")
+                            + a.signal().number() + " ")).findFirst().orElseThrow()))
+                            .as("trade %s of cycle %d vs zone message", a.time(), z.cycle().number())
+                            .satisfies(i -> {
+                                if (z.opened()) {
+                                    assertThat(i).isGreaterThan(zoneAt);
+                                } else {
+                                    assertThat(i).isLessThan(zoneAt);
+                                }
+                            }));
+        }
+    }
+
+    @Test
+    void zoneMessagesNameTheCycleTheLevelsAndTheRealSignOfASellZone() {
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        assertThat(publisher.sent()).anyMatch(m -> m.startsWith("🟦 BTCUSD · strefa zakupu otwarta (na sucho)")
+                && m.contains("H4 wt1 -") && m.contains("< -60,0") && m.contains("gdy M15 wt1 < -50,0")
+                && m.contains("koniec 3 świece H4 po dołku H4"));
+        assertThat(publisher.sent()).anyMatch(m -> m.startsWith("⬜ BTCUSD · strefa zakupu zamknięta (na sucho)")
+                && m.contains("zakupy: ") && m.contains("najniżej H4 wt1 -") && m.contains("konto: kapitał"));
+        assertThat(publisher.sent()).anyMatch(m -> m.startsWith("🟧 BTCUSD · strefa sprzedaży otwarta (na sucho)")
+                && m.contains("D1 wt1 +") && m.contains("> +40,0") && m.contains("kolejna ≥ 1% wyżej"));
+        assertThat(publisher.sent()).anyMatch(m -> m.startsWith("⬜ BTCUSD · strefa sprzedaży zamknięta (na sucho)")
+                && m.contains("najwyżej D1 wt1 +"));
+        // The price range of a sell zone is inverted back from the mirrored cycle: low before high, both near BTC.
+        // (the Polish locale groups thousands with a non-breaking space, hence \\h).
+        Pattern range = Pattern.compile("cena ([\\d\\h]+,\\d{2}) – ([\\d\\h]+,\\d{2})");
+        assertThat(publisher.sent().stream().filter(m -> m.contains("strefa sprzedaży zamknięta"))).isNotEmpty()
+                .allSatisfy(m -> {
+                    Matcher found = range.matcher(m);
+                    assertThat(found.find()).as(m).isTrue();
+                    double low = plNumber(found.group(1));
+                    double high = plNumber(found.group(2));
+                    assertThat(low).isBetween(50_000.0, high);
+                    assertThat(high).isLessThan(200_000);
+                });
+    }
+
+    @Test
+    void aStartInsideACycleSaysWhichCycleIsRunning() {
+        warmUpUntil(insideACycle(false));
+
+        assertThat(publisher.sent()).singleElement().asString().containsPattern("strefa zakupu: trwa \\(cykl \\d+\\)");
     }
 
     @Test
@@ -213,6 +295,8 @@ class AccumulationDryRunServiceTest {
         playLiveFrom(SPLIT, Duration.ofHours(1));   // as if every candle were a gap filled an hour late
 
         assertThat(service.journal()).isEmpty();
+        assertThat(service.zones()).isEmpty();
+        assertThat(publisher.sent()).hasSize(1);
         assertThat(store.saved.orElseThrow().buys()).isZero();
     }
 
@@ -231,6 +315,27 @@ class AccumulationDryRunServiceTest {
     }
 
     // ── fixtures ──
+
+    private List<String> zoneMarks(boolean buy, boolean opened) {
+        return service.zones().stream().filter(z -> z.buy() == buy && z.opened() == opened)
+                .map(z -> z.cycle().number() + "@" + z.time()).toList();
+    }
+
+    private static double plNumber(String text) {
+        return Double.parseDouble(text.replaceAll("\\h", "").replace(',', '.'));
+    }
+
+    private static int indexOf(List<String> sent, Zone z) {
+        String head = (z.opened() ? "" : "⬜ ") + "BTCUSD · strefa " + (z.buy() ? "zakupu " : "sprzedaży ")
+                + (z.opened() ? "otwarta" : "zamknięta");
+        String cycle = "cykl " + z.cycle().number() + " · ";
+        for (int i = 0; i < sent.size(); i++) {
+            if (sent.get(i).contains(head) && sent.get(i).contains(cycle)) {
+                return i;
+            }
+        }
+        throw new AssertionError("no message for " + z);
+    }
 
     private void warmUpUntil(Instant until) {
         for (Timeframe tf : TFS) {
