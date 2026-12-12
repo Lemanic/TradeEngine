@@ -47,6 +47,50 @@ class AccumulationLedgerTest {
     }
 
     @Test
+    void theZonePlanEndsWhereZonePlanPyEnds() {
+        // zone_plan.py, „strefa 50→30k, przetrwanie 20k −70%, baza 20%”, dno 20k: 0.0461 BTC, likwidacja 13 664.
+        // Same funding reserve (30 days) and levels as the script, hence the tight tolerance.
+        AccumulationLedger ledger = walk(zone(), 20_000);
+
+        assertThat(ledger.state().btc()).isCloseTo(0.0461, within(0.0461 * 0.01));
+        assertThat(ledger.liquidationPrice()).isCloseTo(13_664, within(13_664 * 0.01));
+        // at the survival floor at most 70% of the 1000 USD deposited is gone (a bit more after the funding paid)
+        assertThat(ledger.snapshot(20_000).equity()).isCloseTo(300, within(15.0));
+    }
+
+    @Test
+    void withABottomAt35kTheZonePlanKeepsTheTopUpInCash() {
+        // part 3.11 of the research doc: 493 USD spent, 0.0115 BTC, the 500 USD top-up still in cash
+        AccumulationLedger ledger = walk(zone(), 35_000);
+
+        assertThat(ledger.state().spentUsd()).isCloseTo(493, within(5.0));
+        assertThat(ledger.state().btc()).isCloseTo(0.0115, within(0.0115 * 0.01));
+        assertThat(ledger.state().cash()).isCloseTo(504, within(5.0));
+    }
+
+    @Test
+    void theBaseIsBoughtOnTheFirstBuyOnlyOnTopOfItsPacket() {
+        AccumulationLedger ledger = new AccumulationLedger(zone(), State.start(500, T0));
+
+        Fill first = ledger.buy(50_000, T0);
+        Fill second = ledger.buy(48_750, T0);
+
+        assertThat(first.baseUsd()).isCloseTo(100, within(1e-9));        // 20% of 500
+        assertThat(first.usd() - first.baseUsd()).isBetween(15.0, 30.0);  // its packet, the table's ~23 USD
+        assertThat(second.baseUsd()).isZero();
+        assertThat(second.usd()).isBetween(15.0, 30.0);
+    }
+
+    @Test
+    void theBudgetIsSpentByTheEndOfTheZoneNotByTheSurvivalFloor() {
+        AccumulationLedger ledger = walk(zone(), 20_000);
+        double atZoneEnd = walk(zone(), 30_000).state().btc();
+
+        // everything is bought by 30k; below it the price only raises the leverage
+        assertThat(ledger.state().btc()).isCloseTo(atZoneEnd, within(atZoneEnd * 0.01));
+    }
+
+    @Test
     void buysGrowTowardsTheFloorAndAreCutToTheCap() {
         AccumulationLedger ledger = new AccumulationLedger(settings(2.0, List.of()), State.start(500, T0));
         List<Fill> fills = new ArrayList<>();
@@ -120,7 +164,7 @@ class AccumulationLedgerTest {
 
     @Test
     void holdModeNeverSells() {
-        Settings hold = new Settings(500, 20_000, 0.5, 2.0, 2.5, APR, 30, 0.0125, 10, List.of(), SellMode.HOLD);
+        Settings hold = new Settings(500, 20_000, 20_000, 0.5, 2.0, 0, 2.5, APR, 30, 0.0125, 10, List.of(), SellMode.HOLD);
         AccumulationLedger ledger = new AccumulationLedger(hold, State.start(500, T0));
         levels(50_000, 21_000).forEach(p -> ledger.buy(p, T0));
 
@@ -173,11 +217,16 @@ class AccumulationLedgerTest {
 
     /** The path of topup_scenarios.py: a buy at every level, funding between levels, +500 USD right after 35k. */
     private static AccumulationLedger walk(double maxLeverage, double bottom) {
-        AccumulationLedger ledger = new AccumulationLedger(settings(maxLeverage, List.of(new TopUp(35_000, 500))),
-                State.start(500, T0));
+        return walk(settings(maxLeverage, List.of(new TopUp(35_000, 500))), bottom);
+    }
+
+    private static AccumulationLedger walk(Settings settings, double bottom) {
+        AccumulationLedger ledger = new AccumulationLedger(settings, State.start(500, T0));
         List<Double> path = new ArrayList<>(levels(50_000, 35_000));
-        List<Double> second = levels(35_000, bottom);
-        path.addAll(second.subList(1, second.size()));
+        if (bottom < 35_000) {
+            List<Double> second = levels(35_000, bottom);
+            path.addAll(second.subList(1, second.size()));
+        }
         Duration perStep = Duration.ofSeconds(Math.round(3.5 * 30.4 * 86_400 / (levels(50_000, 20_000).size() - 1)));
         boolean first = true;
         for (double p : path) {
@@ -193,8 +242,15 @@ class AccumulationLedgerTest {
         return ledger;
     }
 
+    /** The plain floor budget of part 3.7–3.10: target at the survival floor, no base. */
     private static Settings settings(double maxLeverage, List<TopUp> topUps) {
-        return new Settings(500, 20_000, 0.5, maxLeverage, 2.5, APR, 30, 0.0125, 10, topUps, SellMode.REPAY_LOAN);
+        return new Settings(500, 20_000, 20_000, 0.5, maxLeverage, 0, 2.5, APR, 30, 0.0125, 10, topUps, SellMode.REPAY_LOAN);
+    }
+
+    /** The plan of part 3.11 — what the dry run runs: zone to 30k, survival 20k at −70%, base 20%, 2x. */
+    private static Settings zone() {
+        return new Settings(500, 20_000, 30_000, 0.7, 2.0, 0.2, 2.5, APR, 30, 0.0125, 10,
+                List.of(new TopUp(35_000, 500)), SellMode.REPAY_LOAN);
     }
 
     /** From {@code top} down by 2.5% while above {@code bottom}, then {@code bottom} itself. */

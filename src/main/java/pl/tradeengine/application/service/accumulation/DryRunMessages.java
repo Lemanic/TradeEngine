@@ -30,9 +30,15 @@ final class DryRunMessages {
                     wt(a.signal().windowWt1()), s.buy().entry(), wt(a.signal().entryWt1())));
             if (f.done()) {
                 // Equity is the same before and after a buy (no fees), so the share is of the capital it was sized on.
-                m.append(String.format(PL, "paczka %s USD = %s BTC · %s kapitału · do dna %s jeszcze %s%%",
-                        usd(f.usd()), btc(f.btc()), pct(f.usd() / after.equity()), usd(s.ledger().floorPrice()),
-                        num1((1 - s.ledger().floorPrice() / a.price()) * 100)));
+                m.append(String.format(PL, "paczka %s USD = %s BTC · %s kapitału", usd(f.usd()), btc(f.btc()),
+                        pct(f.usd() / after.equity())));
+                if (f.baseUsd() > 0) {
+                    m.append(String.format(PL, " (w tym baza %s USD)", usd(f.baseUsd())));
+                }
+                double target = s.ledger().targetPrice();
+                m.append(a.price() > target
+                        ? String.format(PL, " · do końca strefy %s jeszcze %s%%", usd(target), num1((1 - target / a.price()) * 100))
+                        : String.format(PL, " · pod końcem strefy %s, przetrwanie %s", usd(target), usd(s.ledger().floorPrice())));
                 if (f.capped()) {
                     m.append(String.format(PL, " (przycięte do limitu %.1fx)", s.ledger().maxLeverage()));
                 }
@@ -117,9 +123,9 @@ final class DryRunMessages {
         m.append(String.format(PL, "🧪 Akumulacja na sucho · %s · %s (%s)%n", s.symbol().code(),
                 fresh ? "nowe konto wirtualne" : "wznowione", how));
         AccumulationLedger.Settings l = s.ledger();
-        m.append(String.format(PL, "zasady: budżet do dna %s (strata na dnie maks. %s%% wpłat), limit %.1fx przy zakupie, %s%n",
-                usd(l.floorPrice()), num1(l.lossAtFloor() * 100), l.maxLeverage(),
-                l.sellMode() == AccumulationLedger.SellMode.REPAY_LOAN ? "sprzedaż spłaca pożyczkę" : "bez sprzedaży"));
+        m.append(String.format(PL, "zasady: strefa zakupów do %s, przetrwanie %s (strata przy nim maks. %s%% wpłat), baza %s%% przy pierwszym zakupie, limit %.1fx, %s%n",
+                usd(l.targetPrice()), usd(l.floorPrice()), num1(l.lossAtFloor() * 100), num1(l.basePositionShare() * 100),
+                l.maxLeverage(), l.sellMode() == AccumulationLedger.SellMode.REPAY_LOAN ? "sprzedaż spłaca pożyczkę" : "bez sprzedaży"));
         m.append(String.format(PL, "dopłaty: %s · kupno %s>%s>%s, sprzedaż %s>%s>%s%n", topUps(l),
                 s.buy().context(), s.buy().window(), s.buy().entry(), s.sell().context(), s.sell().window(), s.sell().entry()));
         m.append(String.format(PL, "strefa zakupu: %s · strefa sprzedaży: %s%n", running(buyCycle), running(sellCycle)));

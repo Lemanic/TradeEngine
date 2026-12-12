@@ -335,8 +335,9 @@ Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** d
 `accumulation.dry-run.enabled` (on in prod) runs the momentum accumulation strategy researched on branch
 `momentum-accumulation` on live Hyperliquid candles: buy signals H4 > M15 > M5 (wt1 below −60/−50), sell
 signals D1 > M15 > M5 (above +40/+40), a virtual perp account sized by the **floor budget** — the plan in
-`docs/momentum-accumulation-research.md` part 5: 500 USD + 500 USD at 35k, assumed floor 20k, at most −50% of the
-deposits if the price stops at the floor, 2x cap at purchase, a sale only repays the loan, no stop — and a Telegram
+`docs/momentum-accumulation-research.md` part 5: 500 USD + 500 USD at 35k, buying zone down to 30k (`target-price`),
+survival floor 20k with at most −70% of the deposits there (`floor-price`, `loss-at-floor`), a 20% base on the first
+buy, 2x cap at purchase, a sale only repays the loan, no stop — and a Telegram
 message per buy, sale, zone, top-up, liquidation warning and liquidation. **It places no orders.** The plan towards a
 bot on a Hyperliquid sub-account is in `TODO.txt`.
 
@@ -380,9 +381,10 @@ CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → Accumulat
 - **The account moves on every closed M5 candle, signal or not**: funding on the whole position, a virtual
   liquidation at the candle low (maintenance 1.25%; the account is then zero and blocked), planned top-ups. Unlike
   signals, these apply to late candles too — a top-up during a gap is real money.
-- **A buy pays for every 2.5% level the price fell since the last buy**, not per signal, so the sizing follows the
-  price however few signals come. `AccumulationLedgerTest` pins it to `scripts/accumulation/topup_scenarios.py`
-  (within 3%) — the model the 2x decision was made on; a change to either must keep them together.
+- **A buy pays for every 2.5% level the price fell since the last buy** (counted down to the target, priced by the
+  loss down to the survival floor), not per signal, so the sizing follows the price however few signals come.
+  `AccumulationLedgerTest` pins it to `scripts/accumulation/zone_plan.py` (within 1%) and, with the target at the
+  floor, to `topup_scenarios.py` (within 3%) — the models the decisions were made on; change them together.
 - No fees, no slippage. The state file changed format with the floor budget, hence its new default name
   `accumulation-floor-budget.json`; a file of the old 20%/core rule stops the start (`usuń plik`).
 

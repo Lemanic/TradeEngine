@@ -51,10 +51,12 @@ class AccumulationDryRunWiringTest {
         AccumulationDryRunService service = config.accumulationDryRun(dryRun, NO_HISTORY, new FakeNotificationPublisher());
 
         assertThat(service).isNotNull();
-        // the plan of docs/momentum-accumulation-research.md 3.10
+        // the plan of docs/momentum-accumulation-research.md 3.11
         assertThat(dryRun.getStartCapital()).isEqualTo(500);
         assertThat(dryRun.getFloorPrice()).isEqualTo(20_000);
-        assertThat(dryRun.getLossAtFloor()).isEqualTo(0.50);
+        assertThat(dryRun.getTargetPrice()).isEqualTo(30_000);
+        assertThat(dryRun.getLossAtFloor()).isEqualTo(0.70);
+        assertThat(dryRun.getBasePositionShare()).isEqualTo(0.20);
         assertThat(dryRun.getMaxLeverage()).isEqualTo(2.0);
         assertThat(dryRun.getTopUps()).singleElement().satisfies(t -> {
             assertThat(t.getPrice()).isEqualTo(35_000);

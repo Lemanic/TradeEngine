@@ -176,8 +176,8 @@ public class MarketDataConfig {
         }
         AccumulationDryRunService.Settings settings = new AccumulationDryRunService.Settings(new Symbol(p.getSymbol()),
                 side(p.getBuy()), side(p.getSell()),
-                new AccumulationLedger.Settings(p.getStartCapital(), p.getFloorPrice(), p.getLossAtFloor(), p.getMaxLeverage(),
-                        p.getStepPct(), p.getFundingApr(), p.getFundingReserveDays(), p.getMaintenanceMargin(),
+                new AccumulationLedger.Settings(p.getStartCapital(), p.getFloorPrice(), p.getTargetPrice(),
+                        p.getLossAtFloor(), p.getMaxLeverage(), p.getBasePositionShare(), p.getStepPct(), p.getFundingApr(), p.getFundingReserveDays(), p.getMaintenanceMargin(),
                         p.getMinOrderUsd(), p.getTopUps().stream()
                         .map(t -> new AccumulationLedger.TopUp(t.getPrice(), t.getUsd())).toList(), p.getSellMode()),
                 p.getMaxSignalDelay(), p.getLiquidationWarningPct());

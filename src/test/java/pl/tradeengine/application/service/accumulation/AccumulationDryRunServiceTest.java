@@ -135,7 +135,8 @@ class AccumulationDryRunServiceTest {
         assertThat(service.journal()).isEmpty();
         assertThat(publisher.sent()).singleElement().asString()
                 .contains("Akumulacja na sucho").contains("nowe konto wirtualne")
-                .contains("budżet do dna " + usd(80_000) + " (strata na dnie maks. 50,0% wpłat), limit 2,0x przy zakupie, sprzedaż spłaca pożyczkę")
+                .contains("strefa zakupów do " + usd(80_000) + ", przetrwanie " + usd(80_000)
+                        + " (strata przy nim maks. 50,0% wpłat), baza 0,0% przy pierwszym zakupie, limit 2,0x, sprzedaż spłaca pożyczkę")
                 .contains("dopłaty: 500,00 USD przy " + usd(105_000));
         assertThat(store.saved).isPresent();
     }
@@ -148,7 +149,7 @@ class AccumulationDryRunServiceTest {
         long topUps = publisher.sent().stream().filter(m -> m.startsWith("💰")).count();
         long warnings = publisher.sent().stream().filter(m -> m.startsWith("⚠️")).count();
         assertThat(publisher.sent()).hasSize(1 + service.journal().size() + service.zones().size() + (int) topUps + (int) warnings);
-        assertThat(publisher.sent()).anyMatch(m -> m.contains("KUP (na sucho)") && m.contains("kapitału · do dna " + usd(80_000))
+        assertThat(publisher.sent()).anyMatch(m -> m.contains("KUP (na sucho)") && m.contains("kapitału · do końca strefy " + usd(80_000))
                 && m.contains("konto: kapitał"));
         assertThat(publisher.sent()).anyMatch(m -> m.contains("SPRZEDAJ (na sucho)"));
     }
@@ -185,6 +186,22 @@ class AccumulationDryRunServiceTest {
         List<Action> buys = done.stream().filter(Action::buy).toList();
         assertThat(buys.getLast().fill().usd() + buys.get(buys.size() - 2).fill().usd())
                 .isGreaterThan(buys.get(0).fill().usd() + buys.get(1).fill().usd());
+    }
+
+    @Test
+    void theFirstBuyCarriesTheBaseAndLaterOnesCountDownToTheEndOfTheZone() {
+        // the shape of the prod plan scaled to this half-year: survival 70k, zone down to 90k, base 20%
+        Settings zone = new Settings(BTC, SETTINGS.buy(), SETTINGS.sell(), new AccumulationLedger.Settings(500, 70_000,
+                90_000, 0.7, 2.0, 0.2, 2.5, 0.1095, 30, 0.0125, 10, List.of(), AccumulationLedger.SellMode.REPAY_LOAN),
+                Duration.ofMinutes(15), 20);
+        service = new AccumulationDryRunService(zone, store, trades, publisher, clock);
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        List<String> buys = publisher.sent().stream().filter(m -> m.contains("KUP (na sucho)") && m.contains("paczka")).toList();
+        assertThat(buys.getFirst()).contains("(w tym baza 100,00 USD)").contains("do końca strefy " + usd(90_000));
+        assertThat(buys.subList(1, buys.size())).noneMatch(m -> m.contains("w tym baza"));
+        assertThat(publisher.sent().getFirst()).contains("strefa zakupów do " + usd(90_000)).contains("baza 20,0%");
     }
 
     @Test
@@ -393,8 +410,8 @@ class AccumulationDryRunServiceTest {
 
     private static AccumulationLedger.Settings ledger(double floor, double lossAtFloor, double maxLeverage,
                                                       List<AccumulationLedger.TopUp> topUps) {
-        return new AccumulationLedger.Settings(500, floor, lossAtFloor, maxLeverage, 2.5, 0.1095, 30, 0.0125, 10, topUps,
-                AccumulationLedger.SellMode.REPAY_LOAN);
+        return new AccumulationLedger.Settings(500, floor, floor, lossAtFloor, maxLeverage, 0, 2.5, 0.1095, 30, 0.0125, 10,
+                topUps, AccumulationLedger.SellMode.REPAY_LOAN);
     }
 
     private static String usd(double v) {

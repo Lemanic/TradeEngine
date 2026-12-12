@@ -28,8 +28,9 @@ Jedno miejsce na to, co wyszło z badań i rozmów. Gdzie jest reszta:
    Parametry (część 3.9): strata na dnie −50% (większa jest gorsza), limit lewara 2x albo 3x, stop pod dnem.
    **Wybrany plan (część 3.10):** 500 + 500 przy 35k, dno 20k, limit 3x, stop 16–17k na zamknięciu D1.
 6. **Minimalne konto: ok. 300–400 USD**, żeby żadna transakcja nie spadła poniżej minimum Hyperliquid (10 USD).
-7. **Wersja na sucho liczy od 2026-12-12 budżet do dna z limitem 2x** (500 + 500 USD przy 35k, dno 20k, sprzedaż
-   spłaca pożyczkę, bez stopu; zasady w części 5). Stara reguła 20% / core 50% nie nadawała się na prawdziwe pieniądze.
+7. **Wersja na sucho liczy od 2026-12-12 plan z części 3.11:** zakupy w strefie 50k → 30k, 20k tylko jako poziom
+   przetrwania (strata przy nim maks. 70%), baza 20%, limit 2x, 500 + 500 USD przy 35k, sprzedaż spłaca pożyczkę,
+   bez stopu; zasady w części 5. Stara reguła 20% / core 50% nie nadawała się na prawdziwe pieniądze.
 
 ---
 
@@ -512,6 +513,19 @@ Paczki w wariancie „strefa → 30k, przetrwanie −70%, baza 20%” (zakup na 
 | 34 100 → 30 000 | 175–193 USD za poziom | 20–25% | do 1,8x | 13 300 |
 | poniżej 30 000 | 0 — budżet wydany, czekamy | | rośnie sam do 3x przy 20k | ~13 700 |
 
+**Co oznaczają liczby w tabeli:** każda komórka to **kapitał konta** (BTC po danej cenie + gotówka, minus pożyczka)
+po powrocie ceny do 60k / 100k — nie kwota zakupów. Przy dołku 40k dopłata przy 35k nie następuje, więc wpłacone jest
+500 USD, przy 35k i niżej 1 000 USD. Rozbicie dla wariantu „strefa → 30k, −70%, baza 20%”:
+
+| Dołek | Wpłacone | Wydane na BTC | Kupione BTC | Średnia cena | Gotówka | Przy 60k: BTC + gotówka = kapitał | Hold: BTC, przy 60k |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 40k | 500 | 342 | 0,0074 | 45 940 | 156 | 447 + 156 = 603 | 0,0100 → 600 |
+| 35k | 1 000 | 493 | 0,0115 | 42 736 | 504 | 692 + 504 = 1 196 | 0,0243 → 1 457 |
+| 30k | 1 000 | 1 599 | 0,0461 | 34 656 | −607 (pożyczka) | 2 768 − 607 = 2 160 | 0,0243 → 1 457 |
+
+Przy dołku 35k dopłata przychodzi na samym dole i zostaje w gotówce, więc plan ma o połowę mniej BTC niż trzymanie.
+Przy dołku 30k plan wydaje więcej, niż wpłacono (pożyczka ~600 USD), i ma prawie dwa razy więcej BTC.
+
 **Wnioski:**
 - Przy dołku **30k i niżej** wariant −70% daje ok. 1,5× wynik trzymania przy 60k i 1,6–1,7× przy 100k, a przeżywa
   nawet 17k (likwidacja ~14k). Dotychczasowy plan (dno 20k) przy dołku 30k wypada gorzej: 1 341 / 1 894.
@@ -539,8 +553,9 @@ Paczki w wariancie „strefa → 30k, przetrwanie −70%, baza 20%” (zakup na 
 
 ## 5. Wersja na sucho na prodzie: zasady (od 2026-12-12)
 
-Plan z części 3.10 z limitem 2x, na żywych sygnałach i wirtualnym koncie. **Żadnych zleceń** — tylko Telegram.
-Ustawienia w `config/AccumulationDryRunProperties`, na prodzie w `application-prod.yml`.
+Plan z części 3.11: zakupy w strefie 50k → 30k, 20k tylko jako poziom przetrwania, na żywych sygnałach i wirtualnym
+koncie. **Żadnych zleceń** — tylko Telegram. Ustawienia w `config/AccumulationDryRunProperties`, na prodzie w
+`application-prod.yml`. (Pierwsza wersja z tego dnia liczyła dno 20k jako cel zakupów — części 3.7–3.10.)
 
 **Konto i parametry**
 
@@ -548,10 +563,11 @@ Ustawienia w `config/AccumulationDryRunProperties`, na prodzie w `application-pr
 | --- | --- |
 | Kapitał startowy | 500 USD |
 | Dopłata | +500 USD, gdy świeca M5 pierwszy raz zamknie się ≤ 35 000 (wirtualnie; wiadomość 💰 „przelej teraz”) |
-| Założone dno | 20 000 |
-| Strata na dnie | maks. 50% wszystkich wpłat, gdy cena zatrzyma się na dnie |
+| Baza (core) | 20% kapitału od razu przy pierwszym zakupie, ponad jego paczkę |
+| Strefa zakupów | do 30 000: budżet rozłożony na poziomy od ostatniego zakupu do 30k |
+| Poziom przetrwania | 20 000: przy nim strata maks. 70% wpłat, likwidacja zawsze niżej (w modelu ~13,7k); na nim i niżej bez zakupów |
 | Limit lewara | 2x w chwili zakupu (spadek ceny może go podnieść dalej) |
-| Poziomy | co 2,5% ceny; budżet rozłożony równo na poziomy do dna |
+| Poziomy | co 2,5% ceny |
 | Funding | 11% rocznie od całej pozycji, naliczany co 5 min; rezerwa 30 dni wyjęta z budżetu |
 | Minimalne zlecenie | 10 USD |
 | Stop | brak; ostrzeżenie ⚠️, gdy do likwidacji zostaje < 20% |
@@ -560,52 +576,49 @@ Ustawienia w `config/AccumulationDryRunProperties`, na prodzie w `application-pr
 **Kiedy kupuje.** Na sygnale kupna (strefa H4 < −60, okno M15 < −50, dołek M5; część 1). Bez sygnału nic nie kupuje,
 nawet gdy cena spada.
 
-**Ile kupuje.** Budżet = kapitał, który zostałby na dnie, ponad połowę wpłat. Każdy poziom 2,5% między ostatnim
-zakupem a dnem dostaje równą część budżetu; sygnał płaci za wszystkie poziomy, które cena przeszła od ostatniego
-zakupu, więc liczy się spadek, a nie liczba sygnałów. Dolar kupiony nisko traci do dna mniej, więc za ten sam budżet
-kupuje więcej — paczki rosną w miarę zbliżania się do dna. Potem przycięcie do limitu 2x; poniżej 10 USD zakup jest
-pomijany, a jego poziomy przechodzą na następny sygnał. Nie kupuje wyżej niż ostatni zakup ani na dnie i niżej.
+**Ile kupuje.** Budżet = kapitał, który zostałby przy 20k, ponad 30% wpłat. Każdy poziom 2,5% między ostatnim
+zakupem a końcem strefy (30k) dostaje równą część budżetu; sygnał płaci za wszystkie poziomy, które cena przeszła od
+ostatniego zakupu, więc liczy się spadek, a nie liczba sygnałów. Dolar kupiony niżej traci do 20k mniej, więc za ten
+sam budżet kupuje więcej — paczki rosną w drodze w dół. Pierwszy zakup dokłada bazę 20%. Potem przycięcie do limitu
+2x; poniżej 10 USD zakup jest pomijany, a jego poziomy przechodzą na następny sygnał. Nie kupuje wyżej niż ostatni
+zakup ani przy 20k i niżej; pod 30k wydaje tylko to, co z budżetu zostało.
 
 **Wzór paczki** (kod: `AccumulationLedger.buy`):
 
 ```
-budżet  = (gotówka + BTC × dno) − 50% × wszystkie wpłaty − funding pozycji za 30 dni
-           czyli: ile kapitału zostałoby przy cenie dna, ponad połowę wpłat
+baza    = 20% × kapitał                     (tylko pierwszy zakup, liczona przed paczką)
+budżet  = (gotówka + BTC × 20 000) − 30% × wszystkie wpłaty − funding pozycji za 30 dni
+           czyli: ile kapitału zostałoby przy 20k, ponad 30% wpłat
 poziomy = ile kroków po 2,5% dzieli dwie ceny  (ln(do / od) / ln(0,975))
-udział  = poziomy(ostatni zakup → cena teraz) / poziomy(ostatni zakup → dno)      (maks. 1)
-paczka  = budżet × udział × cena / (cena − dno)
+udział  = poziomy(ostatni zakup → cena teraz) / poziomy(ostatni zakup → 30 000)    (maks. 1; pod 30k = 1)
+paczka  = budżet × udział × cena / (cena − 20 000)
 potem:   paczka ≤ 2 × kapitał − pozycja        (limit 2x, inaczej „przycięte”)
-         paczka < 10 USD → pomiń, poziomy czekają na następny sygnał
-% w wiadomości = paczka / kapitał
+         baza + paczka < 10 USD → pomiń, poziomy czekają na następny sygnał
+% w wiadomości = (baza + paczka) / kapitał
 ```
 
 Przy pierwszym zakupie „ostatni zakup” to cena o jeden poziom wyżej, więc pierwszy sygnał płaci za jeden poziom.
-Czynnik `cena / (cena − dno)` rośnie przy dnie: przy 50k wynosi 1,7, przy 30k 3, przy 22k 11. Dlatego ten sam
-budżet kupuje niżej kilka razy więcej.
+Czynnik `cena / (cena − 20 000)` rośnie w dół: przy 50k 1,7, przy 40k 2, przy 32k 2,7.
 
-Dwa przeliczenia (500 USD, dno 20k):
-- **Pierwszy sygnał przy 50 000:** budżet = 500 − 250 = 250 USD. Od 51,3k (jeden poziom wyżej) do dna jest ok. 37,2 poziomu, więc
-  udział = 1 / 37,2 = 2,7%. Paczka = 250 × 0,027 × 50 000 / 30 000 ≈ **11 USD = 2,2% kapitału**.
-- **Następny sygnał dopiero przy 45 000:** cena przeszła 4,2 poziomu z 36,2 pozostałych, udział = 11,5%. Budżet
-  po pierwszym zakupie ≈ 243 USD. Paczka ≈ 243 × 0,115 × 45 000 / 25 000 ≈ **50 USD ≈ 10% kapitału**. Mniej
-  sygnałów oznacza większe paczki; suma zależy od spadku ceny, nie od liczby sygnałów.
+Dwa przeliczenia (500 USD):
+- **Pierwszy sygnał przy 50 000:** baza = 100 USD. Budżet po bazie = 400 + 0,002 × 20 000 − 150 ≈ 289 USD. Od
+  51,3k do 30k jest ok. 21,2 poziomu, udział 4,7%. Paczka = 289 × 0,047 × 50 000 / 30 000 ≈ 23 USD. Razem
+  **≈ 123 USD = 25% kapitału** (w tym baza 100).
+- **Następny sygnał dopiero przy 45 000:** cena przeszła 4,2 poziomu z 20,2 do 30k, udział 21%. Budżet ≈ 275 USD.
+  Paczka ≈ 275 × 0,21 × 45 000 / 25 000 ≈ **100 USD ≈ 21% kapitału**. Mniej sygnałów oznacza większe paczki; suma
+  zależy od spadku ceny, nie od liczby sygnałów.
 
-Przykład na ścieżce 50k → 20k (zakup na każdym poziomie, model z części 3.8):
+Przykład na ścieżce 50k → 20k (zakup na każdym poziomie, `zone_plan.py`):
 
 | Cena | Paczka | % kapitału | Lewar po | Likwidacja |
 | --- | --- | --- | --- | --- |
-| 50 000 | 11 USD | 2,3% | 0,02x | brak |
-| 40 833 | 13 USD | 2,7% | 0,20x | brak |
-| 35 000 | 15 USD, potem +500 USD dopłaty | 3,1% | 0,19x | brak |
-| 30 067 | 52 USD | 5,6% | 0,45x | brak |
-| 25 184 | 83 USD | 10,1% | 0,96x | brak |
-| 23 342 | 119 USD | 15,7% | 1,38x | 6 473 |
-| 22 190 | 170 USD | 24,3% | 1,85x | 10 338 |
-| 21 635 | 69 USD (przycięte) | 10,3% | 2,00x | 10 954 |
-| poniżej | 0 — limit 2x pełny | | do 2,19x przy 20k | 11 026 |
+| 50 000 (1. sygnał) | 123 USD (baza 100 + paczka 23) | 25% | 0,25x | brak |
+| 48 750 → 35 078 | 23–31 USD za poziom | 5–7,5% | do 1x | brak |
+| 35 000 | dopłata +500 USD | | 0,44x | brak |
+| 34 125 → 30 067 | 175–193 USD za poziom | 20–25% | do 1,8x | 13 300 |
+| poniżej 30 000 | 0 — budżet wydany | | sam rośnie do 3x przy 20k | ~13 700 |
 
-Razem 0,0616 BTC za średnio ok. 26 900 USD. Do ok. 25k bot jest bez pożyczki; lewar pojawia się dopiero w ostatnich
-20% nad dnem.
+Razem 0,0461 BTC za średnio ok. 34 700 USD; przy 20k zostaje ok. 300 USD z 1 000 wpłaconych.
 
 **Kiedy i ile sprzedaje.** Na sygnale sprzedaży (strefa D1 > +40, okno M15 > +40, szczyt M5) sprzedaje **tylko tyle
 BTC, ile spłaca całą pożyczkę**. Lewar wraca do 1x, likwidacji już nie ma, funding spada, a każdy BTC kupiony za
@@ -613,10 +626,10 @@ własne pieniądze zostaje. Bez pożyczki sygnał sprzedaży niczego nie robi (�
 poziomy liczą się od ceny sprzedaży, więc kolejny spadek znów kupuje.
 
 Dlaczego tak (decyzja 2026-12-12): lewar służy tylko do kupienia nisko; na odbiciu bot przestaje płacić za pożyczkę
-i nie może już zostać zlikwidowany w drugiej fali spadku. Koszt: mniej BTC na dalszy wzrost. Przykład z części 3.8
-przy limicie 2x i dnie 20k: spłata przy 26k zostawia ok. 0,036 BTC zamiast 0,062, czyli przy 50k ok. 1 790 USD
-zamiast 2 409 — ale przy powrocie z 26k do 12k ok. 430 USD zamiast 52. Tryb `HOLD` (bez sprzedaży) jest w
-konfiguracji.
+i nie może już zostać zlikwidowany w drugiej fali spadku. Koszt: mniej BTC na dalszy wzrost. Przykład dla tego planu
+przy dołku 30k (0,0461 BTC, pożyczka ok. 607 USD): spłata przy 40k sprzedaje ok. 0,015 BTC i zostawia 0,031 BTC —
+przy 60k ok. 1 850 USD zamiast 2 160, ale gdyby z 40k cena wróciła do 20k, ok. 620 USD zamiast ok. 300. Tryb `HOLD`
+(bez sprzedaży) jest w konfiguracji.
 
 **Na każdej zamkniętej świecy M5** (przed sygnałami): funding za 5 minut, sprawdzenie likwidacji po dołku świecy
 (margines 1,25%; 💥 zeruje konto i blokuje dalsze zakupy), dopłata, gdy cena doszła do poziomu, ostrzeżenie ⚠️ przy

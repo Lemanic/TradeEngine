@@ -13,8 +13,9 @@ import java.util.List;
 /**
  * The momentum accumulation run „dry” on live Hyperliquid candles: signals and a virtual account, Telegram messages,
  * no orders. Needs {@code market-data.hyperliquid.enabled: true} — it listens to the collected candles. Defaults are
- * the plan chosen in {@code docs/momentum-accumulation-research.md} 3.10: floor budget, floor 20k, −50% at the floor,
- * 2x cap, 500 USD + 500 USD at 35k, a sale repays the loan, no stop.
+ * the plan chosen in {@code docs/momentum-accumulation-research.md} 3.11: buying zone down to 30k, survival floor 20k
+ * with at most −70% of the deposits there, a 20% base on the first buy, 2x cap, 500 USD + 500 USD at 35k, a sale
+ * repays the loan, no stop.
  */
 @ConfigurationProperties(prefix = "accumulation.dry-run")
 @Getter
@@ -31,11 +32,17 @@ public class AccumulationDryRunProperties {
 
     private double startCapital = 500;
 
-    /** The price the account has to survive; buys grow towards it and stop at it. */
+    /** The survival floor: the account must live through it (liquidation always lower); no buys at or below it. */
     private double floorPrice = 20_000;
 
-    /** Share of everything deposited that may be lost if the price stops exactly at the floor. */
-    private double lossAtFloor = 0.50;
+    /** The end of the buying zone: the budget is spread over the levels down to this price. */
+    private double targetPrice = 30_000;
+
+    /** Share of everything deposited that may be lost if the price stops exactly at the survival floor. */
+    private double lossAtFloor = 0.70;
+
+    /** Share of equity bought at once on the first buy (the base position), on top of its packet. */
+    private double basePositionShare = 0.20;
 
     /** The position never exceeds this × equity at the moment of buying (a falling price still raises it). */
     private double maxLeverage = 2.0;
