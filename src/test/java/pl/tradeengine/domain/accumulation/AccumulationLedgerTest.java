@@ -105,6 +105,31 @@ class AccumulationLedgerTest {
     }
 
     @Test
+    void aPacketMultiplierScalesThePacketButNotTheBase() {
+        AccumulationLedger plain = new AccumulationLedger(zone(), State.start(500, T0));
+        AccumulationLedger doubled = new AccumulationLedger(zone(), State.start(500, T0));
+        plain.buy(50_000, T0);
+        doubled.buy(50_000, T0);
+
+        var one = plain.buy(45_000, T0);
+        var two = doubled.buy(45_000, T0, 2);
+
+        assertThat(two.usd()).isCloseTo(2 * one.usd(), within(1e-6));
+        assertThat(doubled.buy(40_000, T0).usd()).isLessThan(plain.buy(40_000, T0).usd());
+    }
+
+    @Test
+    void aDoubledPacketStaysUnderTheLeverageCap() {
+        AccumulationLedger ledger = new AccumulationLedger(zone(), State.start(500, T0));
+        ledger.buy(50_000, T0);
+
+        var fill = ledger.buy(31_000, T0, 50);
+
+        assertThat(fill.capped()).isTrue();
+        assertThat(fill.after().leverage()).isCloseTo(2.0, within(1e-9));
+    }
+
+    @Test
     void aSignalPaysForEveryLevelPassedSinceTheLastBuy() {
         // one signal after a fall over many levels buys what a signal at every level would have bought (roughly)
         AccumulationLedger stepByStep = new AccumulationLedger(settings(10, List.of()), State.start(500, T0));

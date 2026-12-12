@@ -94,6 +94,18 @@ public final class AccumulationLedger {
     }
 
     public Fill buy(double price, Instant at) {
+        return buy(price, at, 1);
+    }
+
+    /**
+     * A buy whose packet (not the base) is {@code packetMultiplier} times the floor-budget packet, still under the
+     * leverage cap — research only ({@code docs/momentum-accumulation-research.md} 3.25, a bigger buy when the H4
+     * trough is a bullish divergence). The budget left for later levels shrinks by what this one takes.
+     */
+    public Fill buy(double price, Instant at, double packetMultiplier) {
+        if (!(packetMultiplier > 0)) {
+            throw new IllegalArgumentException("packetMultiplier must be positive");
+        }
         Optional<String> blocked = blocked();
         if (blocked.isPresent()) {
             return skip(blocked.get(), price);
@@ -123,7 +135,7 @@ public final class AccumulationLedger {
         double share = price > target ? Math.min(1, steps(ref, price) / steps(ref, target)) : 1;
         double room = cash + btc * floor - (1 - settings.lossAtFloor()) * state.deposited()
                 - fundingFor(btc * price, Duration.ofDays(settings.fundingReserveDays()));
-        double packet = room > 0 ? room * share * price / (price - floor) : 0;
+        double packet = room > 0 ? room * share * price / (price - floor) * packetMultiplier : 0;
         double packetCap = settings.maxLeverage() * equity - btc * price;
         boolean capped = packet > packetCap;
         packet = Math.max(0, Math.min(packet, packetCap));

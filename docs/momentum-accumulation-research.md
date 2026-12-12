@@ -933,6 +933,31 @@ płaskowyżu (średnia wariantu i sąsiadów ±10), pakiet dopasowany do liczby 
   więcej alertów, ale każdy jest słabszy; to materiał dla projektu masterminda (transakcje z TP/SL), nie zamiennik
   akumulacji.
 
+### 3.25 Zakup ×2 po dywergencji byczej na H4 (2026-12-13, branch `accumulation-h4-divergence`)
+
+Pomysł z TODO: gdy drugi dołek H4 potwierdzi dywergencję byczą, kupować dwa razy więcej. Reguła wersji na sucho
+(H4>M15>M5 −60/−50, sprzedaż D1>M15>M5 +40/+40); każdy zakup w ciągu K świec H4 po potwierdzeniu dywergencji ma
+paczkę ×2 (`AccumulationLedger.buy(price, at, packetMultiplier)`, tylko do badań). Dywergencja jak na produ
+(`WavetrendDivergenceDetector`: wt1, piwoty 5/1, drugi dołek niżej cenowo i wyżej na wt1, 2–100 świec), potwierdzona
+na zamknięciu świecy po dołku — liczą się tylko zakupy po nim. Filtry: dowolna / 2. dołek < −60 / oba < −60 /
+oba < −50; K = 1, 2, 3, 6, 12. Binance 2017 → 2026-11 (`AccumulationDivergenceBacktest`,
+`output/btc_accumulation_divergence.csv` i `.txt`). Kontrola: podwojenie tylu samo losowych zakupów (sygnały 1000
+losowań w każdym okresie, pieniądze 200).
+
+- **Mało zakupów do podwojenia**: 117 dywergencji byczych H4 w 8,5 roku (32 z 2. dołkiem < −60), a po potwierdzeniu
+  przypada tylko 5–79 z 500 zakupów. Reguła kupuje przed dołkiem (w spadający nóż), a cykl kończy się 3 świece H4 po
+  nim, więc po potwierdzeniu zostaje niewiele okazji.
+- **Sygnały: bez przewagi, raczej gorzej.** Podwojenie zmienia przewagę nad DCA o 0…−0,8 pp; w 2023–24 gorzej niż
+  99% losowych podwojeń. Po potwierdzeniu cena już odbiła, więc te zakupy są droższe niż te z samego dołka.
+- **Pieniądze (plan ze strefą, 29 okien): bez zmian** — kapitał/hold 0,841–0,848 wobec 0,845, lepszy w 2–8 z 29 okien.
+- **Wniosek: nie wdrażać.** Dywergencja potwierdza się za późno, żeby zwiększać zakupy. Możliwy następny krok:
+  dywergencja „w trakcie” — cena już poniżej poprzedniego dołka, a wt1 H4 wyżej niż przy nim (znane bez czekania na
+  potwierdzenie), wtedy zakupy ×2.
+
+Pine: `output/btc_accumulation_h4_divergence.pine` (`AccumulationDivergencePineExport`) — zakupy i sprzedaże wersji
+na sucho, pomarańczowy romb „×2” nad świecą przy podwojonych zakupach (2. dołek < −60, 12 świec), fioletowe „D” przy
+każdej dywergencji byczej H4 (CRYPTO:BTCUSD od 2022-04: 271 zakupów, 21 podwojonych, 61 dywergencji).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1074,6 +1099,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Zakup ×2 po dywergencji H4 (3.25) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDivergenceBacktest`, Pine: `AccumulationDivergencePineExport` |
 | Siatka z kontekstem H1 (3.24) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationH1BiasGridBacktest` |
 | Alerty na interwałach masterminda (3.23) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMastermindTimeframesBacktest` |
 | Miesięczne optima progów (3.22) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMonthlyOptimaBacktest`, potem `AccumulationMonthlyOptimaPineExport` |
