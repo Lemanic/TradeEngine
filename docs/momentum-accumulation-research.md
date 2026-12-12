@@ -205,6 +205,20 @@ Porównane sposoby dokupowania:
 
 \* W kolumnie „Dno 20k” warianty z budżetem mają ustawione dno 20k zamiast 25k.
 
+**Czy długość spadku coś zmienia?** Prawie nic. Budżet do dna −50% z limitem 3x, dno 25k, start 500 USD:
+
+| Spadek 50k → 25k trwa | Kupione BTC | Kapitał na dnie | Powrót do 50k | Powrót do 100k |
+| --- | --- | --- | --- | --- |
+| 2 miesiące | 0,0350 | 270 | 1 144 | 2 892 |
+| 3 miesiące | 0,0348 | 268 | 1 138 | 2 878 |
+| 4 miesiące | 0,0346 | 266 | 1 132 | 2 864 |
+
+Długość spadku zmienia tylko funding zapłacony po drodze, a przy lewarze do 3x to kilkanaście USD. Wielkość pozycji
+wyznaczają dno, budżet straty, limit lewara i dopłata, nie czas. Czas liczy się dopiero przy czekaniu na dnie
+(ok. 3% kapitału miesięcznie przy 3x) i w wariancie bez limitu (2 056 zamiast 1 911 przy 50k), który i tak odrzucamy.
+W prawdziwej strategii krótszy spadek oznacza też mniej sygnałów (ok. 5 zakupów miesięcznie), więc ten sam budżet
+rozkłada się na mniej, ale większych zakupów.
+
 #### Czy to znaczy, że bijemy zwykłe trzymanie BTC na spocie?
 
 **W tym jednym scenariuszu tak, i to wyraźnie.** Warto jednak wiedzieć, skąd się to bierze i ile kosztuje.
