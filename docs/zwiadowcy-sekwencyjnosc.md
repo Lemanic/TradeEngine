@@ -181,3 +181,40 @@ Bias H1 jako transakcje prawie nic nie zarabia przy obsunięciu ~50–56%.
 - Najlepsze ustawienia swingu (sygnał) — bez grupowania: tam zwiadowcy dadzą najwyżej mniejszą ekspozycję.
 
 Etap 3 (maszyna stanów) i 4 (kontrole) — na bias H1 (sygnał, oba modele) i na sucho (każdy alert, TP).
+
+## 7. Wyniki etapów 3–4: zwiadowcy na biasie H1 (2026-12-13)
+
+`ScoutsFilterBacktest` (`ScoutPolicy` + testy), `output/scouts_filter_h1.csv` i `.txt`. Bias H1, wyjście na alercie
+sprzedaży, oba modele, SL 1–5%, 48 polityk (pełny SL / każda strata × 1 / 2 straty × zwiadowca 0,1 / 0,01 /
+wirtualny × wyjście ≥ 0 / ≥ 1% × powrót od razu / stopniowo) = 432 warianty na model. Zwiadowca o wielkości 0 nadal
+„bierze” transakcję, więc każdy wariant ma dokładnie te same transakcje — różnią się tylko wielkości, dzięki czemu
+kontrole są dokładne: (2) stała wielkość o tej samej średniej ekspozycji, (3) wszystkie przesunięcia cykliczne
+sekwencji wielkości (te same okresy zmniejszenia w losowych miejscach).
+
+**Bez zwiadowców** bias H1 jako transakcje to szum wokół zera: od −40% do +21% zależnie od SL, obsunięcie 34–67%.
+
+| | Jedna naraz | Każdy alert |
+| --- | --- | --- |
+| warianty lepsze niż bez zwiadowców | 295 / 432 | 322 / 432 |
+| lepsze niż stała o tej samej ekspozycji | 232 / 432 | 313 / 432 |
+| p < 0,05 w teście przesunięć (przypadkiem ~22) | **3** | **12** |
+| mediana polityk: przewaga nad stałą (53 mies.) | +5,5 pp | +6,5 pp |
+| najlepsza stabilna polityka | każda strata, x0–0,01, wyjście ≥ 1%, stopniowo: lepsza od stałej w 9/9 SL, średnio +15 pp, śr. p 0,24 | ta sama: 8/9 SL, +13 pp, śr. p 0,21 |
+| jego reguła (pełny SL, x0,1, ≥ 0, od razu) | od −14% do +35% (bez: −23…+21), p 0,09–0,55 | od −12% do +17%, p 0,15–0,75 |
+
+Pojedynczy „zwycięzca” (jedna naraz, SL 4%, każda strata, wirtualny, ≥ 1%, od razu: +71% wobec −20% bez i −4% stałej,
+DD 27% zamiast 67%, p 0,048) to wybór z 432 przy SL, który bez zwiadowców wypada wyjątkowo źle (sąsiednie SL: +5%
+i +21%) — nie traktować jako wyniku.
+
+**Wnioski:**
+- **Kierunek jest spójny**: zwiadowcy częściej pomagają, niż szkodzą, także względem stałej mniejszej pozycji, a
+  najlepiej działa wersja z EA (każda strata uruchamia, mały lub wirtualny zwiadowca) z ostrzejszym wyjściem (zysk
+  ≥ 1%) i stopniowym powrotem.
+- **Ale przewaga czasu nie jest dowiedziona**: te same okresy zmniejszenia w losowych miejscach dają podobny wynik
+  (p < 0,05 tylko w 3–12 z 432, mniej niż przypadek). Większość efektu to po prostu mniejsza ekspozycja w słabej
+  strategii (zwiadowcy działają w 40–80% transakcji).
+- **Strategia nadal jest słaba**: z najlepszymi zwiadowcami +20–45% w 53 miesiące przy obsunięciu 25–40%, wobec hold
+  +198% / 53% i swingowego „na sucho” jako transakcji +251% / 29% (pkt 6). Zwiadowcy nie robią z biasu H1 dobrej
+  strategii.
+- Zgodne z teorią z pkt 3: grupowanie strat jest (pkt 6), ale słabe (P(S|S) 0,50–0,57 vs 0,40–0,44), więc i zysk
+  z filtra jest mały.
