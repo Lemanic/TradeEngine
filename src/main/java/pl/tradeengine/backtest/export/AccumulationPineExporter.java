@@ -31,7 +31,7 @@ import java.util.Map;
  * close to the one holding its ending close. Only the last {@value #MAX_OBJECTS} signals and cycles of each
  * track are exported, to keep the script small.
  *
- * <p>Only numbers are embedded. Embedded strings made the {@code barstate.isfirst} blocks too long for
+ * <p>Only numbers are embedded, in functions (see {@code writeTrack}). Embedded strings made the {@code barstate.isfirst} blocks too long for
  * TradingView (CE1020 „The if statement is too long”), so every chunk also gets a block of its own.
  */
 @Slf4j
@@ -39,6 +39,7 @@ public class AccumulationPineExporter {
 
     static final int MAX_OBJECTS = 500;
     private static final int VALUES_PER_LINE = 40;
+    private static final int LINES_PER_FUNCTION = 5;
 
     /** {@code layers} names the timeframes, e.g. {@code new Layers("H4", "H1", "M5")}. */
     /** Numbered labels per side; higher numbers share one „N+” label (TradingView's 64-plot limit). */
@@ -190,13 +191,29 @@ public class AccumulationPineExporter {
                     || name.endsWith("To") || name.endsWith("No") ? "int" : "float";
             w.write("var " + name + " = array.new_" + type + "()\n");
         }
+        // The data sits in functions: inlined in the main body, a few thousand values exceed its size (CE10295
+        // „The main body of the script is too long”). One function per chunk of lines, one that calls them all.
+        List<String> fills = new ArrayList<>();
         for (Map.Entry<String, List<String>> column : columns.entrySet()) {
             List<String> values = column.getValue();
-            for (int i = 0; i < values.size(); i += VALUES_PER_LINE) {
-                w.write("if barstate.isfirst\n    array.concat(" + column.getKey() + ", array.from("
-                        + String.join(",", values.subList(i, Math.min(i + VALUES_PER_LINE, values.size()))) + "))\n");
+            int chunk = VALUES_PER_LINE * LINES_PER_FUNCTION;
+            for (int i = 0; i < values.size(); i += chunk) {
+                String fn = "fill_" + column.getKey() + "_" + (i / chunk);
+                fills.add(fn + "(" + column.getKey() + ")");
+                w.write(fn + "(a) =>\n");
+                for (int j = i; j < Math.min(i + chunk, values.size()); j += VALUES_PER_LINE) {
+                    w.write("    array.concat(a, array.from("
+                            + String.join(",", values.subList(j, Math.min(j + VALUES_PER_LINE, values.size()))) + "))\n");
+                }
+                w.write("    a\n");
             }
         }
+        w.write("fill_" + s.signalPrefix + "() =>\n");
+        for (String call : fills) {
+            w.write("    " + call + "\n");
+        }
+        w.write("    true\n");
+        w.write("if barstate.isfirst\n    fill_" + s.signalPrefix + "()\n");
 
         if (!signals.isEmpty()) {
             // Walked bar by bar; plotshape is pinned to the candles whatever the price scale.
