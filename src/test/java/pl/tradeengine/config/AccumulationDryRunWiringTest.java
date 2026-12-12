@@ -51,9 +51,16 @@ class AccumulationDryRunWiringTest {
         AccumulationDryRunService service = config.accumulationDryRun(dryRun, NO_HISTORY, new FakeNotificationPublisher());
 
         assertThat(service).isNotNull();
-        assertThat(dryRun.getBuyFraction()).isEqualTo(0.20);
-        assertThat(dryRun.getMaxExposure()).isEqualTo(2.0);
-        assertThat(dryRun.getCoreFraction()).isEqualTo(0.50);
+        // the plan of docs/momentum-accumulation-research.md 3.10
+        assertThat(dryRun.getStartCapital()).isEqualTo(500);
+        assertThat(dryRun.getFloorPrice()).isEqualTo(20_000);
+        assertThat(dryRun.getLossAtFloor()).isEqualTo(0.50);
+        assertThat(dryRun.getMaxLeverage()).isEqualTo(2.0);
+        assertThat(dryRun.getTopUps()).singleElement().satisfies(t -> {
+            assertThat(t.getPrice()).isEqualTo(35_000);
+            assertThat(t.getUsd()).isEqualTo(500);
+        });
+        assertThat(dryRun.getSellMode()).isEqualTo(pl.tradeengine.domain.accumulation.AccumulationLedger.SellMode.REPAY_LOAN);
         assertThat(dryRun.getBuy().getContextLevel()).isEqualTo(60);
         assertThat(dryRun.getSell().getContextLevel()).isEqualTo(40);
     }

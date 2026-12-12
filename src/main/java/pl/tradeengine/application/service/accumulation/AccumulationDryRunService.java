@@ -33,9 +33,11 @@ import java.util.Set;
 
 /**
  * The momentum accumulation run dry on live candles: the buy rule (e.g. H4 &gt; M15 &gt; M5 below −60/−50) and the sell
- * rule (its mirror, e.g. D1 &gt; M15 &gt; M5 above +40/+40) drive a virtual {@link AccumulationLedger}; every buy and
- * sale goes to Telegram with the account after it. No orders — the point is to see that live signals match the
- * backtest before any money is involved.
+ * rule (its mirror, e.g. D1 &gt; M15 &gt; M5 above +40/+40) drive a virtual {@link AccumulationLedger} sized by the floor
+ * budget (buy more towards an assumed floor, leverage cap at purchase, a sale repays the loan); every buy and sale goes
+ * to Telegram with the account after it. On every closed entry candle the account also pays funding, takes a planned
+ * top-up when the price reaches it, warns when liquidation gets close and is liquidated (virtually) at the candle low.
+ * No orders — the point is to see the plan on live signals before any money is involved.
  *
  * <ul>
  *     <li><b>Warm-up</b> builds state and emits nothing: the histories of the needed timeframes are merged in time order
@@ -62,7 +64,9 @@ public class AccumulationDryRunService implements ClosedCandleListener {
     /** One side of the rule; for selling the {@code config} is in mirrored terms (levels negative). */
     public record Side(Timeframe context, Timeframe window, Timeframe entry, AccumulationRule.Config config) {}
 
-    public record Settings(Symbol symbol, Side buy, Side sell, AccumulationLedger.Settings ledger, Duration maxSignalDelay) {}
+    /** {@code liquidationWarningPct}: a warning once the price is less than this % above the liquidation price. */
+    public record Settings(Symbol symbol, Side buy, Side sell, AccumulationLedger.Settings ledger, Duration maxSignalDelay,
+                           double liquidationWarningPct) {}
 
     /** A signal and what the ledger did with it. {@code price} is real for both sides. */
     public record Action(boolean buy, Instant time, double price, AccumulationRule.Signal signal, AccumulationLedger.Fill fill) {}
@@ -89,6 +93,7 @@ public class AccumulationDryRunService implements ClosedCandleListener {
     private AccumulationLedger ledger;
     private boolean live;
     private double lastPrice = Double.NaN;
+    private boolean warned;
 
     public AccumulationDryRunService(Settings settings, AccumulationLedgerStore store, AccumulationTradeRepository trades,
                                      NotificationPublisher publisher, Clock clock) {
@@ -142,6 +147,7 @@ public class AccumulationDryRunService implements ClosedCandleListener {
         Timeframe tf = candle.timeframe();
         if (tf == settings.buy().entry()) {
             lastPrice = bar.close();
+            account(candle, bar);
         }
         Optional<AccumulationRule.Signal> sale = tf == settings.sell().entry() ? sellRule.onEntry(bar.mirrored()) : Optional.empty();
         Optional<AccumulationRule.Signal> purchase = tf == settings.buy().entry() ? buyRule.onEntry(bar) : Optional.empty();
@@ -167,6 +173,38 @@ public class AccumulationDryRunService implements ClosedCandleListener {
         sale.ifPresent(s -> act(false, s, candle));
         purchase.ifPresent(s -> act(true, s, candle));
         changed.forEach(z -> announce(z, candle));
+    }
+
+    /**
+     * What happens to the account on every closed entry candle, before any signal of it: funding for the candle,
+     * liquidation at its low, planned top-ups at its close, a warning when liquidation gets close.
+     */
+    private void account(Candle candle, AccumulationRule.Bar bar) {
+        if (ledger.state().liquidated()) {
+            return;
+        }
+        boolean changed = ledger.accrueFunding(bar.close(), settings.buy().entry().getDuration()) > 0;
+        Optional<AccumulationLedger.Snapshot> liquidated = ledger.liquidateIfBelow(bar.low(), candle.closeTime());
+        if (liquidated.isPresent()) {
+            store.save(ledger.state());
+            publisher.send(DryRunMessages.liquidated(settings, liquidated.get(), ledger.state()));
+            return;
+        }
+        for (Optional<AccumulationLedger.TopUp> due = ledger.topUp(bar.close()); due.isPresent(); due = ledger.topUp(bar.close())) {
+            changed = true;
+            publisher.send(DryRunMessages.topUp(settings, due.get(), bar.close(), ledger.snapshot(bar.close())));
+        }
+        if (changed) {
+            store.save(ledger.state());
+        }
+        double liq = ledger.liquidationPrice();
+        double distance = liq > 0 ? (bar.close() - liq) / bar.close() * 100 : Double.POSITIVE_INFINITY;
+        if (!warned && distance < settings.liquidationWarningPct()) {
+            warned = true;
+            publisher.send(DryRunMessages.liquidationWarning(settings, ledger.snapshot(bar.close()), bar.close(), distance));
+        } else if (warned && distance > settings.liquidationWarningPct() + 5) {
+            warned = false;   // a new warning only after the distance grew back by 5 points
+        }
     }
 
     /** The latest zone openings and closings announced, oldest first. */
@@ -242,7 +280,7 @@ public class AccumulationDryRunService implements ClosedCandleListener {
                 a.buy() ? AccumulationTrade.Side.BUY : AccumulationTrade.Side.SELL, a.time(), a.signal().cycle(),
                 a.signal().number(), money(a.price()), f.done(), f.done() ? null : f.reason(), money(f.btc()), money(f.usd()),
                 sign * a.signal().contextWt1(), sign * a.signal().windowWt1(), sign * a.signal().entryWt1(),
-                money(after.equity()), money(after.cash()), money(after.btc()), money(after.coreBtc()), after.exposure(),
+                money(after.equity()), money(after.cash()), money(after.btc()), BigDecimal.ZERO, after.leverage(),
                 clock.instant());
         try {
             trades.save(trade);

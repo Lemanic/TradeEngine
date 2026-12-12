@@ -24,13 +24,24 @@ class JsonFileAccumulationLedgerStoreTest {
     @Test
     void whatIsSavedComesBackAfterARestart() {
         Path file = dir.resolve("sub/state.json");
-        State state = new State(1000, -250.5, 0.0123, 0.02, 7, 2, Instant.parse("2026-12-12T00:00:00Z"),
-                Instant.parse("2026-12-14T08:35:00Z"));
+        State state = new State(500, 1000, -250.5, 0.0123, 612.3, 7, 2, 31_250.5, 1, 3.75, false,
+                Instant.parse("2026-12-12T00:00:00Z"), Instant.parse("2026-12-14T08:35:00Z"));
 
         new JsonFileAccumulationLedgerStore(file).save(state);
 
         assertThat(new JsonFileAccumulationLedgerStore(file).load()).contains(state);
         assertThat(Files.exists(dir.resolve("sub/state.json.tmp"))).isFalse();
+    }
+
+    @Test
+    void aFileOfTheOldTwentyPercentRuleIsNotReadAsAFloorBudgetAccount() throws Exception {
+        Path file = dir.resolve("state.json");
+        Files.writeString(file, """
+                {"startCapital":1000,"cash":-250.5,"btc":0.0123,"bought":0.02,"buys":7,"sells":2,
+                 "startedAt":"2026-12-12T00:00:00Z","lastSignalAt":null}""");
+
+        assertThatThrownBy(() -> new JsonFileAccumulationLedgerStore(file).load())
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("usuń plik");
     }
 
     @Test

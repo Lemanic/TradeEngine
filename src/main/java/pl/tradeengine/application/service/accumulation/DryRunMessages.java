@@ -30,11 +30,11 @@ final class DryRunMessages {
                     wt(a.signal().windowWt1()), s.buy().entry(), wt(a.signal().entryWt1())));
             if (f.done()) {
                 // Equity is the same before and after a buy (no fees), so the share is of the capital it was sized on.
-                double share = f.usd() / after.equity();
-                m.append(String.format(PL, "paczka %s USD = %s BTC · %s kapitału", usd(f.usd()), btc(f.btc()), pct(share)));
-                if (share < s.ledger().buyFraction() - 1e-9) {
-                    m.append(String.format(PL, " (przycięte do limitu %.1fx, pełna paczka %s)", s.ledger().maxExposure(),
-                            pct(s.ledger().buyFraction())));
+                m.append(String.format(PL, "paczka %s USD = %s BTC · %s kapitału · do dna %s jeszcze %s%%",
+                        usd(f.usd()), btc(f.btc()), pct(f.usd() / after.equity()), usd(s.ledger().floorPrice()),
+                        num1((1 - s.ledger().floorPrice() / a.price()) * 100)));
+                if (f.capped()) {
+                    m.append(String.format(PL, " (przycięte do limitu %.1fx)", s.ledger().maxLeverage()));
                 }
                 m.append('\n');
             } else {
@@ -47,8 +47,8 @@ final class DryRunMessages {
                     wt(-a.signal().windowWt1()), s.sell().entry(), wt(-a.signal().entryWt1())));
             if (f.done()) {
                 double before = after.btc() + f.btc();
-                m.append(String.format(PL, "sprzedane %s BTC = %s USD · %s kapitału · %s BTC na koncie (wszystko ponad core)%n",
-                        btc(f.btc()), usd(f.usd()), pct(f.usd() / after.equity()), pct(f.btc() / before)));
+                m.append(String.format(PL, "sprzedane %s BTC = %s USD (%s BTC na koncie) — spłata całej pożyczki, lewar 1x, bez likwidacji%n",
+                        btc(f.btc()), usd(f.usd()), pct(f.btc() / before)));
             } else {
                 m.append("bez sprzedaży: ").append(f.reason()).append('\n');
             }
@@ -91,13 +91,36 @@ final class DryRunMessages {
         return m.toString();
     }
 
+    static String topUp(Settings s, AccumulationLedger.TopUp t, double price, AccumulationLedger.Snapshot after) {
+        return String.format(PL, "💰 %s · dopłata (na sucho) %s USD przy %s%n", s.symbol().code(), usd(t.usd()), usd(price))
+                + String.format(PL, "Na prawdziwym koncie: przelej teraz %s USD na subkonto.%n", usd(t.usd()))
+                + account(after, s);
+    }
+
+    static String liquidationWarning(Settings s, AccumulationLedger.Snapshot a, double price, double distancePct) {
+        return String.format(PL, "⚠️ %s · do likwidacji zostało %s%% (na sucho)%n", s.symbol().code(), num1(distancePct))
+                + String.format(PL, "cena %s · likwidacja %s · bez stopu: dopłata obniża cenę likwidacji%n", usd(price),
+                usd(a.liquidationPrice()))
+                + account(a, s);
+    }
+
+    static String liquidated(Settings s, AccumulationLedger.Snapshot before, AccumulationLedger.State after) {
+        return String.format(PL, "💥 %s · LIKWIDACJA (na sucho) przy ok. %s%n", s.symbol().code(), usd(before.liquidationPrice()))
+                + String.format(PL, "konto wyzerowane: wpłacone %s USD, zakupy %d, sprzedaże %d, funding %s USD.%n",
+                usd(after.deposited()), after.buys(), after.sells(), usd(after.fundingPaid()))
+                + "Bot nie kupuje dalej. Usuń plik stanu (state-file), żeby zacząć od nowa.";
+    }
+
     static String started(Settings s, AccumulationLedger ledger, double price, boolean fresh, String how,
                           Optional<AccumulationRule.Cycle> buyCycle, Optional<AccumulationRule.Cycle> sellCycle) {
         StringBuilder m = new StringBuilder();
         m.append(String.format(PL, "🧪 Akumulacja na sucho · %s · %s (%s)%n", s.symbol().code(),
                 fresh ? "nowe konto wirtualne" : "wznowione", how));
-        m.append(String.format(PL, "zasady: zakup %.0f%% kapitału, limit %.1fx, core %.0f%% · kupno %s>%s>%s, sprzedaż %s>%s>%s%n",
-                s.ledger().buyFraction() * 100, s.ledger().maxExposure(), s.ledger().coreFraction() * 100,
+        AccumulationLedger.Settings l = s.ledger();
+        m.append(String.format(PL, "zasady: budżet do dna %s (strata na dnie maks. %s%% wpłat), limit %.1fx przy zakupie, %s%n",
+                usd(l.floorPrice()), num1(l.lossAtFloor() * 100), l.maxLeverage(),
+                l.sellMode() == AccumulationLedger.SellMode.REPAY_LOAN ? "sprzedaż spłaca pożyczkę" : "bez sprzedaży"));
+        m.append(String.format(PL, "dopłaty: %s · kupno %s>%s>%s, sprzedaż %s>%s>%s%n", topUps(l),
                 s.buy().context(), s.buy().window(), s.buy().entry(), s.sell().context(), s.sell().window(), s.sell().entry()));
         m.append(String.format(PL, "strefa zakupu: %s · strefa sprzedaży: %s%n", running(buyCycle), running(sellCycle)));
         if (!Double.isNaN(price)) {
@@ -108,13 +131,24 @@ final class DryRunMessages {
 
     private static String account(AccumulationLedger.Snapshot a, Settings s) {
         double price = a.btc() > 0 ? a.positionUsd() / a.btc() : Double.NaN;
-        String core = a.coreBtc() > 0 && !Double.isNaN(price)
-                ? String.format(PL, "%s BTC = %s USD, %s kapitału", btc(a.coreBtc()), usd(a.coreBtc() * price),
-                pct(a.coreBtc() * price / a.equity()))
-                : btc(a.coreBtc()) + " BTC";
-        return String.format(PL, "konto: kapitał %s USD (%+.1f%% od %s) · BTC %s · core %s · pozycja %s USD · lewar %.2fx · pożyczka %s USD",
-                usd(a.equity()), a.returnPct(), usd(s.ledger().startCapital()), btc(a.btc()), core,
-                usd(a.positionUsd()), a.exposure(), usd(a.loan()));
+        String liquidation = a.liquidationPrice() > 0
+                ? String.format(PL, "likwidacja %s (%s%% niżej)", usd(a.liquidationPrice()),
+                num1((1 - a.liquidationPrice() / price) * 100))
+                : "bez likwidacji";
+        return String.format(PL, "konto: kapitał %s USD (%+.1f%% od wpłat %s) · BTC %s · pozycja %s USD · lewar %.2fx · pożyczka %s USD · %s",
+                usd(a.equity()), a.returnPct(), usd(a.deposited()), btc(a.btc()), usd(a.positionUsd()), a.leverage(),
+                usd(a.loan()), liquidation);
+    }
+
+    private static String topUps(AccumulationLedger.Settings l) {
+        if (l.topUps().isEmpty()) {
+            return "brak";
+        }
+        return String.join(", ", l.topUps().stream().map(t -> usd(t.usd()) + " USD przy " + usd(t.price())).toList());
+    }
+
+    private static String num1(double v) {
+        return String.format(PL, "%.1f", v);
     }
 
     private static String running(Optional<AccumulationRule.Cycle> cycle) {

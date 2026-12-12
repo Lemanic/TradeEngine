@@ -3,14 +3,18 @@ package pl.tradeengine.config;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import pl.tradeengine.domain.accumulation.AccumulationLedger;
 import pl.tradeengine.domain.model.Timeframe;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The momentum accumulation run „dry” on live Hyperliquid candles: signals and a virtual account, Telegram messages,
  * no orders. Needs {@code market-data.hyperliquid.enabled: true} — it listens to the collected candles. Defaults are
- * the rules of {@code docs/momentum-accumulation-leverage-rules.txt}.
+ * the plan chosen in {@code docs/momentum-accumulation-research.md} 3.10: floor budget, floor 20k, −50% at the floor,
+ * 2x cap, 500 USD + 500 USD at 35k, a sale repays the loan, no stop.
  */
 @ConfigurationProperties(prefix = "accumulation.dry-run")
 @Getter
@@ -23,18 +27,41 @@ public class AccumulationDryRunProperties {
     private String symbol = "BTCUSD";
 
     /** The virtual account survives restarts here; relative to the working directory. */
-    private String stateFile = "accumulation-dry-run.json";
+    private String stateFile = "accumulation-floor-budget.json";
 
-    private double startCapital = 1000;
+    private double startCapital = 500;
 
-    /** Share of current equity per buy. */
-    private double buyFraction = 0.20;
+    /** The price the account has to survive; buys grow towards it and stop at it. */
+    private double floorPrice = 20_000;
 
-    /** The position never exceeds this × equity at the moment of buying. */
-    private double maxExposure = 2.0;
+    /** Share of everything deposited that may be lost if the price stops exactly at the floor. */
+    private double lossAtFloor = 0.50;
 
-    /** Share of all BTC bought that is never sold. */
-    private double coreFraction = 0.50;
+    /** The position never exceeds this × equity at the moment of buying (a falling price still raises it). */
+    private double maxLeverage = 2.0;
+
+    /** Width of one buy level, in %: the budget is spread evenly over the levels down to the floor. */
+    private double stepPct = 2.5;
+
+    /** Funding on the whole position, a year; 0.1095 = 0.01% per 8 h, the usual base rate. */
+    private double fundingApr = 0.1095;
+
+    /** Funding for this many days is kept out of the budget. */
+    private int fundingReserveDays = 30;
+
+    /** Hyperliquid BTC: half of the initial margin at the 40x maximum. */
+    private double maintenanceMargin = 0.0125;
+
+    /** Hyperliquid refuses smaller orders. */
+    private double minOrderUsd = 10;
+
+    /** A warning once the price is less than this % above the liquidation price. */
+    private double liquidationWarningPct = 20;
+
+    /** Planned deposits, each once, the first time the price closes at or below its level. */
+    private List<TopUpLevel> topUps = new ArrayList<>(List.of(new TopUpLevel(35_000, 500)));
+
+    private AccumulationLedger.SellMode sellMode = AccumulationLedger.SellMode.REPAY_LOAN;
 
     /** A signal from a candle closed longer ago than this (a gap filled late) is logged, not acted on. */
     private Duration maxSignalDelay = Duration.ofMinutes(15);
@@ -42,6 +69,21 @@ public class AccumulationDryRunProperties {
     private Layers buy = new Layers(Timeframe.H4, Timeframe.M15, Timeframe.M5, 60, 50);
 
     private Layers sell = new Layers(Timeframe.D1, Timeframe.M15, Timeframe.M5, 40, 40);
+
+    @Getter
+    @Setter
+    public static class TopUpLevel {
+        private double price;
+        private double usd;
+
+        public TopUpLevel() {
+        }
+
+        TopUpLevel(double price, double usd) {
+            this.price = price;
+            this.usd = usd;
+        }
+    }
 
     /**
      * One side of the rule. Levels are distances from zero: buying waits for wt1 below −level, selling for wt1 above

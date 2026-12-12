@@ -334,10 +334,11 @@ Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** d
 
 `accumulation.dry-run.enabled` (on in prod) runs the momentum accumulation strategy researched on branch
 `momentum-accumulation` on live Hyperliquid candles: buy signals H4 > M15 > M5 (wt1 below −60/−50), sell
-signals D1 > M15 > M5 (above +40/+40), a virtual account of 1000 USD sized by
-`docs/momentum-accumulation-leverage-rules.txt` (20% of equity per buy, cap 2x at purchase, core 50% of BTC
-bought never sold), and a Telegram message per buy and sale. **It places no orders.** The plan towards a bot
-on a Hyperliquid sub-account is in `TODO.txt`.
+signals D1 > M15 > M5 (above +40/+40), a virtual perp account sized by the **floor budget** — the plan in
+`docs/momentum-accumulation-research.md` part 5: 500 USD + 500 USD at 35k, assumed floor 20k, at most −50% of the
+deposits if the price stops at the floor, 2x cap at purchase, a sale only repays the loan, no stop — and a Telegram
+message per buy, sale, zone, top-up, liquidation warning and liquidation. **It places no orders.** The plan towards a
+bot on a Hyperliquid sub-account is in `TODO.txt`.
 
 ```
 CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → AccumulationDryRunService
@@ -369,14 +370,21 @@ CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → Accumulat
   acted on.
 - **Only the one `symbol`, and outside the strategy mutes**: it is not a `Scenario` and sends through
   `NotificationPublisher`, not `AlertDispatchService`, so the dashboard neither lists nor mutes it. Off is
-  `ACCUMULATION_DRYRUN_ENABLED=false`.
+  `ACCUMULATION_DRYRUN_ENABLED=false`. The table keeps `core_btc_after` (always 0 now) and stores the leverage
+  in `exposure_after` — the schema did not change, so prod needs no migration for the switch.
 - **Not a bean**, like the shadow `DoubleDivergenceScenario`: a second `ClosedCandleListener` bean would break
   injection into `CandleCollectionService`. Built in `MarketDataConfig`; a symbol that is not a collected
   market stops the start.
 - `AccumulationDryRunServiceTest` runs on real BTC candles from `data/btc_m5.csv` and is **skipped** where that
   git-ignored file is missing.
-- Same simplifications as the backtest: no fees, no funding, no liquidation — the 2x variant would have been
-  liquidated in the 2025–26 drawdown, which the rules document spells out.
+- **The account moves on every closed M5 candle, signal or not**: funding on the whole position, a virtual
+  liquidation at the candle low (maintenance 1.25%; the account is then zero and blocked), planned top-ups. Unlike
+  signals, these apply to late candles too — a top-up during a gap is real money.
+- **A buy pays for every 2.5% level the price fell since the last buy**, not per signal, so the sizing follows the
+  price however few signals come. `AccumulationLedgerTest` pins it to `scripts/accumulation/topup_scenarios.py`
+  (within 3%) — the model the 2x decision was made on; a change to either must keep them together.
+- No fees, no slippage. The state file changed format with the floor budget, hence its new default name
+  `accumulation-floor-budget.json`; a file of the old 20%/core rule stops the start (`usuń plik`).
 
 Prod runs `ddl-auto: validate` and the entity is scanned whether the flag is on or off, so run
 `sql/accumulation_dry_run_trade_schema.sql` **before** deploying the jar.

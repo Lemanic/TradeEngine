@@ -8,7 +8,7 @@
 --
 -- Dev and test (H2, ddl-auto: create) build it from the entity and need nothing here.
 --
--- A skipped signal (the 2x cap full, nothing above the core) is kept with executed = false, its skip_reason
+-- A skipped signal (the 2x cap full, no loan to repay, below the 10 USD minimum) is kept with executed = false, its skip_reason
 -- and zero amounts. Prices and amounts in the candle scale, NUMERIC(38, 18).
 
 CREATE TABLE accumulation_dry_run_trade
@@ -34,6 +34,7 @@ CREATE TABLE accumulation_dry_run_trade
     equity_after    NUMERIC(38, 18)          NOT NULL,
     cash_after      NUMERIC(38, 18)          NOT NULL,
     btc_after       NUMERIC(38, 18)          NOT NULL,
+    -- 0 since the floor budget (2026-12-12): the old 20%/core rule kept 50% of the BTC bought here.
     core_btc_after  NUMERIC(38, 18)          NOT NULL,
     exposure_after  DOUBLE PRECISION         NOT NULL,
     recorded_at     TIMESTAMP WITH TIME ZONE NOT NULL

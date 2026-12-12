@@ -176,8 +176,11 @@ public class MarketDataConfig {
         }
         AccumulationDryRunService.Settings settings = new AccumulationDryRunService.Settings(new Symbol(p.getSymbol()),
                 side(p.getBuy()), side(p.getSell()),
-                new AccumulationLedger.Settings(p.getStartCapital(), p.getBuyFraction(), p.getMaxExposure(), p.getCoreFraction()),
-                p.getMaxSignalDelay());
+                new AccumulationLedger.Settings(p.getStartCapital(), p.getFloorPrice(), p.getLossAtFloor(), p.getMaxLeverage(),
+                        p.getStepPct(), p.getFundingApr(), p.getFundingReserveDays(), p.getMaintenanceMargin(),
+                        p.getMinOrderUsd(), p.getTopUps().stream()
+                        .map(t -> new AccumulationLedger.TopUp(t.getPrice(), t.getUsd())).toList(), p.getSellMode()),
+                p.getMaxSignalDelay(), p.getLiquidationWarningPct());
         log.info("Akumulacja na sucho wlaczona: {} · kupno {}>{}>{} −{}/−{} · sprzedaz {}>{}>{} +{}/+{} · stan w {}",
                 p.getSymbol(), p.getBuy().getContext(), p.getBuy().getWindow(), p.getBuy().getEntry(),
                 p.getBuy().getContextLevel(), p.getBuy().getWindowLevel(), p.getSell().getContext(), p.getSell().getWindow(),

@@ -65,7 +65,7 @@ class AccumulationDryRunServiceTest {
     private static final Settings SETTINGS = new Settings(BTC,
             new Side(Timeframe.H4, Timeframe.M15, Timeframe.M5, BUY),
             new Side(Timeframe.D1, Timeframe.M15, Timeframe.M5, SELL),
-            new AccumulationLedger.Settings(1000, 0.20, 2.0, 0.50), Duration.ofMinutes(15));
+            ledger(80_000, 0.5, 2.0, List.of(new AccumulationLedger.TopUp(105_000, 500))), Duration.ofMinutes(15), 20);
 
     private static Map<Timeframe, List<Candle>> candles;
 
@@ -134,7 +134,9 @@ class AccumulationDryRunServiceTest {
 
         assertThat(service.journal()).isEmpty();
         assertThat(publisher.sent()).singleElement().asString()
-                .contains("Akumulacja na sucho").contains("nowe konto wirtualne").contains("zakup 20%");
+                .contains("Akumulacja na sucho").contains("nowe konto wirtualne")
+                .contains("budżet do dna " + usd(80_000) + " (strata na dnie maks. 50,0% wpłat), limit 2,0x przy zakupie, sprzedaż spłaca pożyczkę")
+                .contains("dopłaty: 500,00 USD przy " + usd(105_000));
         assertThat(store.saved).isPresent();
     }
 
@@ -143,37 +145,79 @@ class AccumulationDryRunServiceTest {
         warmUpUntil(SPLIT);
         playLiveFrom(SPLIT, Duration.ofSeconds(10));
 
-        assertThat(publisher.sent()).hasSize(1 + service.journal().size() + service.zones().size());
-        assertThat(publisher.sent()).anyMatch(m -> m.contains("KUP (na sucho)") && m.contains("· 20,0% kapitału\n")
+        long topUps = publisher.sent().stream().filter(m -> m.startsWith("💰")).count();
+        long warnings = publisher.sent().stream().filter(m -> m.startsWith("⚠️")).count();
+        assertThat(publisher.sent()).hasSize(1 + service.journal().size() + service.zones().size() + (int) topUps + (int) warnings);
+        assertThat(publisher.sent()).anyMatch(m -> m.contains("KUP (na sucho)") && m.contains("kapitału · do dna " + usd(80_000))
                 && m.contains("konto: kapitał"));
         assertThat(publisher.sent()).anyMatch(m -> m.contains("SPRZEDAJ (na sucho)"));
     }
 
     @Test
-    void everyTradeMessageShowsItsRealShareAndATrimmedBuySaysSo() {
+    void everyTradeMessageShowsItsRealShareTheLeverageAndTheLiquidationPrice() {
         warmUpUntil(SPLIT);
         playLiveFrom(SPLIT, Duration.ofSeconds(10));
 
         List<String> sent = publisher.sent();
         List<Action> done = service.journal().stream().filter(a -> a.fill().done()).toList();
-        assertThat(done).anyMatch(Action::buy).anyMatch(a -> !a.buy());
-        long trimmed = 0;
+        assertThat(done).anyMatch(Action::buy);
         for (Action a : done) {
             AccumulationLedger.Snapshot after = a.fill().after();
-            String share = String.format(PL, "%.1f%% kapitału", 100 * a.fill().usd() / after.equity());
             String head = (a.buy() ? "KUP" : "SPRZEDAJ") + " (na sucho) po " + String.format(PL, "%,.2f", a.price());
             String message = sent.stream().filter(m -> m.contains(head)).findFirst().orElseThrow();
-            assertThat(message).as(message).contains(share)
-                    .contains(String.format(PL, "core %.6f BTC = %,.2f USD", after.coreBtc(), after.coreBtc() * a.price()));
-            boolean cut = a.buy() && a.fill().usd() < 0.20 * after.equity() - 1e-6;
-            assertThat(message.contains("przycięte do limitu 2,0x, pełna paczka 20,0%")).as(message).isEqualTo(cut);
-            trimmed += cut ? 1 : 0;
-            if (!a.buy()) {
-                double before = after.btc() + a.fill().btc();
-                assertThat(message).contains(String.format(PL, "%.1f%% BTC na koncie", 100 * a.fill().btc() / before));
+            assertThat(message).as(message).contains(String.format(PL, "lewar %.2fx", after.leverage()));
+            if (a.buy()) {
+                assertThat(message).contains(String.format(PL, "%.1f%% kapitału", 100 * a.fill().usd() / after.equity()));
+                assertThat(message.contains("przycięte do limitu 2,0x")).as(message).isEqualTo(a.fill().capped());
+                assertThat(after.leverage()).isLessThanOrEqualTo(2.0 + 1e-9);
+            } else {
+                // a sale repays the whole loan: no leverage above 1x and nothing left to liquidate
+                assertThat(message).contains("spłata całej pożyczki").contains("bez likwidacji");
+                assertThat(after.loan()).isZero();
+            }
+            if (after.liquidationPrice() > 0) {
+                assertThat(message).contains(String.format(PL, "likwidacja %,.2f", after.liquidationPrice()));
             }
         }
-        assertThat(trimmed).as("buys cut to the 2x cap in this half-year").isPositive();
+        assertThat(done).as("some buy in this half-year needs a loan").anyMatch(a -> a.buy() && a.fill().after().loan() > 0);
+        assertThat(done).as("and one is cut to the 2x cap").anyMatch(a -> a.fill().capped());
+        // the floor budget: buys grow while the price falls towards the floor
+        List<Action> buys = done.stream().filter(Action::buy).toList();
+        assertThat(buys.getLast().fill().usd() + buys.get(buys.size() - 2).fill().usd())
+                .isGreaterThan(buys.get(0).fill().usd() + buys.get(1).fill().usd());
+    }
+
+    @Test
+    void aPlannedTopUpComesOnceWhenThePriceFirstClosesAtItsLevel() {
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        assertThat(publisher.sent().stream().filter(m -> m.startsWith("💰"))).singleElement().asString()
+                .contains("dopłata (na sucho) 500,00 USD").contains("przelej teraz 500,00 USD na subkonto");
+        assertThat(store.saved.orElseThrow().deposited()).isEqualTo(1000);
+        assertThat(store.saved.orElseThrow().fundingPaid()).isPositive();
+    }
+
+    @Test
+    void aVirtualLiquidationIsAnnouncedOnceZeroesTheAccountAndStopsBuying() {
+        // a floor the drop of November 2025 goes through, ten times leverage: the account cannot survive it
+        Settings reckless = new Settings(BTC, SETTINGS.buy(), SETTINGS.sell(), ledger(100_000, 1.0, 10, List.of()),
+                Duration.ofMinutes(15), 20);
+        service = new AccumulationDryRunService(reckless, store, trades, publisher, clock);
+        warmUpUntil(SPLIT);
+        playLiveFrom(SPLIT, Duration.ofSeconds(10));
+
+        List<String> sent = publisher.sent();
+        int warning = indexOf(sent, "⚠️");
+        int liquidation = indexOf(sent, "💥");
+        assertThat(warning).as("a warning before the liquidation").isBetween(1, liquidation - 1);
+        assertThat(sent.stream().filter(m -> m.startsWith("💥"))).singleElement().asString()
+                .contains("LIKWIDACJA (na sucho)").contains("konto wyzerowane");
+        AccumulationLedger.State end = store.saved.orElseThrow();
+        assertThat(end.liquidated()).isTrue();
+        assertThat(end.btc()).isZero();
+        assertThat(service.journal().stream().filter(a -> a.buy() && a.time().isAfter(liquidationTime(sent))))
+                .allSatisfy(a -> assertThat(a.fill().reason()).isEqualTo("konto zlikwidowane"));
     }
 
     @Test
@@ -324,8 +368,11 @@ class AccumulationDryRunServiceTest {
 
         assertThat(service.journal()).isEmpty();
         assertThat(service.zones()).isEmpty();
-        assertThat(publisher.sent()).hasSize(1);
         assertThat(store.saved.orElseThrow().buys()).isZero();
+        // signals are not acted on late, but the account still moves: a top-up that came during a gap is real money
+        assertThat(publisher.sent().subList(1, publisher.sent().size()))   // after the start message
+                .noneMatch(m -> m.contains("KUP") || m.contains("SPRZEDAJ") || m.contains("strefa"));
+        assertThat(publisher.sent()).filteredOn(m -> m.startsWith("💰")).hasSize(1);
     }
 
     @Test
@@ -343,6 +390,31 @@ class AccumulationDryRunServiceTest {
     }
 
     // ── fixtures ──
+
+    private static AccumulationLedger.Settings ledger(double floor, double lossAtFloor, double maxLeverage,
+                                                      List<AccumulationLedger.TopUp> topUps) {
+        return new AccumulationLedger.Settings(500, floor, lossAtFloor, maxLeverage, 2.5, 0.1095, 30, 0.0125, 10, topUps,
+                AccumulationLedger.SellMode.REPAY_LOAN);
+    }
+
+    private static String usd(double v) {
+        return String.format(PL, "%,.2f", v);
+    }
+
+    private static int indexOf(List<String> sent, String prefix) {
+        for (int i = 0; i < sent.size(); i++) {
+            if (sent.get(i).startsWith(prefix)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** When the virtual account was liquidated: the last buy acted on before the 💥 message, at the latest. */
+    private Instant liquidationTime(List<String> sent) {
+        Instant at = store.saved.orElseThrow().lastSignalAt();
+        return at != null ? at : FROM;
+    }
 
     private List<String> zoneMarks(boolean buy, boolean opened) {
         return service.zones().stream().filter(z -> z.buy() == buy && z.opened() == opened)

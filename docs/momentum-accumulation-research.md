@@ -28,8 +28,8 @@ Jedno miejsce na to, co wyszło z badań i rozmów. Gdzie jest reszta:
    Parametry (część 3.9): strata na dnie −50% (większa jest gorsza), limit lewara 2x albo 3x, stop pod dnem.
    **Wybrany plan (część 3.10):** 500 + 500 przy 35k, dno 20k, limit 3x, stop 16–17k na zamknięciu D1.
 6. **Minimalne konto: ok. 300–400 USD**, żeby żadna transakcja nie spadła poniżej minimum Hyperliquid (10 USD).
-7. **Wersja na sucho działa na prodzie od 500 USD** (alerty w Telegramie, bez zleceń). **Na prawdziwe pieniądze
-   obecna reguła core się nie nadaje**, trzeba najpierw zmienić definicję core albo sposób ustalania wielkości zakupu.
+7. **Wersja na sucho liczy od 2026-12-12 budżet do dna z limitem 2x** (500 + 500 USD przy 35k, dno 20k, sprzedaż
+   spłaca pożyczkę, bez stopu; zasady w części 5). Stara reguła 20% / core 50% nie nadawała się na prawdziwe pieniądze.
 
 ---
 
@@ -488,18 +488,78 @@ Ten sam plan, różny tylko limit lewara. W każdej komórce: kapitał na dnie /
 - jak zachowują się sygnały przed 2022 (brak danych M5);
 - ile realnie kosztuje funding na Hyperliquid w różnych fazach rynku (przyjęte 11% rocznie to stawka bazowa).
 
-## 5. Wersja na sucho na prodzie
+## 5. Wersja na sucho na prodzie: zasady (od 2026-12-12)
 
-- Reguły jak w części 1. Wirtualne konto **500 USD**, 20% na zakup, limit 2x, core 50%. **Żadnych zleceń.**
-- Alerty w Telegramie:
-  - każdy zakup i sprzedaż z rzeczywistym % kapitału; przycięty zakup jest oznaczony;
-  - stan konta po transakcji z wartością core w USD i jako % kapitału;
-  - otwarcie i zamknięcie strefy (🟦 / 🟧 / ⬜);
-  - pominięte sygnały z powodem.
-- Historia sygnałów w tabeli `accumulation_dry_run_trade`, stan konta w pliku `accumulation-dry-run.json`.
-- Tylko BTC; wersji na sucho nie wycisza się w UI. Wyłącza ją zmienna `ACCUMULATION_DRYRUN_ENABLED=false`.
-- Wdrożenie: `sql/accumulation_dry_run_trade_schema.sql` (i `sql/price_alert_schema.sql`, jeśli tabeli
-  `price_alert` jeszcze nie ma) **przed** nową jarką.
+Plan z części 3.10 z limitem 2x, na żywych sygnałach i wirtualnym koncie. **Żadnych zleceń** — tylko Telegram.
+Ustawienia w `config/AccumulationDryRunProperties`, na prodzie w `application-prod.yml`.
+
+**Konto i parametry**
+
+| Parametr | Wartość |
+| --- | --- |
+| Kapitał startowy | 500 USD |
+| Dopłata | +500 USD, gdy świeca M5 pierwszy raz zamknie się ≤ 35 000 (wirtualnie; wiadomość 💰 „przelej teraz”) |
+| Założone dno | 20 000 |
+| Strata na dnie | maks. 50% wszystkich wpłat, gdy cena zatrzyma się na dnie |
+| Limit lewara | 2x w chwili zakupu (spadek ceny może go podnieść dalej) |
+| Poziomy | co 2,5% ceny; budżet rozłożony równo na poziomy do dna |
+| Funding | 11% rocznie od całej pozycji, naliczany co 5 min; rezerwa 30 dni wyjęta z budżetu |
+| Minimalne zlecenie | 10 USD |
+| Stop | brak; ostrzeżenie ⚠️, gdy do likwidacji zostaje < 20% |
+| Sprzedaż | spłata pożyczki (patrz niżej) |
+
+**Kiedy kupuje.** Na sygnale kupna (strefa H4 < −60, okno M15 < −50, dołek M5; część 1). Bez sygnału nic nie kupuje,
+nawet gdy cena spada.
+
+**Ile kupuje.** Budżet = kapitał, który zostałby na dnie, ponad połowę wpłat. Każdy poziom 2,5% między ostatnim
+zakupem a dnem dostaje równą część budżetu; sygnał płaci za wszystkie poziomy, które cena przeszła od ostatniego
+zakupu, więc liczy się spadek, a nie liczba sygnałów. Dolar kupiony nisko traci do dna mniej, więc za ten sam budżet
+kupuje więcej — paczki rosną w miarę zbliżania się do dna. Potem przycięcie do limitu 2x; poniżej 10 USD zakup jest
+pomijany, a jego poziomy przechodzą na następny sygnał. Nie kupuje wyżej niż ostatni zakup ani na dnie i niżej.
+
+Przykład na ścieżce 50k → 20k (zakup na każdym poziomie, model z części 3.8):
+
+| Cena | Paczka | % kapitału | Lewar po | Likwidacja |
+| --- | --- | --- | --- | --- |
+| 50 000 | 11 USD | 2,3% | 0,02x | brak |
+| 40 833 | 13 USD | 2,7% | 0,20x | brak |
+| 35 000 | 15 USD, potem +500 USD dopłaty | 3,1% | 0,19x | brak |
+| 30 067 | 52 USD | 5,6% | 0,45x | brak |
+| 25 184 | 83 USD | 10,1% | 0,96x | brak |
+| 23 342 | 119 USD | 15,7% | 1,38x | 6 473 |
+| 22 190 | 170 USD | 24,3% | 1,85x | 10 338 |
+| 21 635 | 69 USD (przycięte) | 10,3% | 2,00x | 10 954 |
+| poniżej | 0 — limit 2x pełny | | do 2,19x przy 20k | 11 026 |
+
+Razem 0,0616 BTC za średnio ok. 26 900 USD. Do ok. 25k bot jest bez pożyczki; lewar pojawia się dopiero w ostatnich
+20% nad dnem.
+
+**Kiedy i ile sprzedaje.** Na sygnale sprzedaży (strefa D1 > +40, okno M15 > +40, szczyt M5) sprzedaje **tylko tyle
+BTC, ile spłaca całą pożyczkę**. Lewar wraca do 1x, likwidacji już nie ma, funding spada, a każdy BTC kupiony za
+własne pieniądze zostaje. Bez pożyczki sygnał sprzedaży niczego nie robi („brak pożyczki do spłaty”). Po sprzedaży
+poziomy liczą się od ceny sprzedaży, więc kolejny spadek znów kupuje.
+
+Dlaczego tak (decyzja 2026-12-12): lewar służy tylko do kupienia nisko; na odbiciu bot przestaje płacić za pożyczkę
+i nie może już zostać zlikwidowany w drugiej fali spadku. Koszt: mniej BTC na dalszy wzrost. Przykład z części 3.8
+przy limicie 2x i dnie 20k: spłata przy 26k zostawia ok. 0,036 BTC zamiast 0,062, czyli przy 50k ok. 1 790 USD
+zamiast 2 409 — ale przy powrocie z 26k do 12k ok. 430 USD zamiast 52. Tryb `HOLD` (bez sprzedaży) jest w
+konfiguracji.
+
+**Na każdej zamkniętej świecy M5** (przed sygnałami): funding za 5 minut, sprawdzenie likwidacji po dołku świecy
+(margines 1,25%; 💥 zeruje konto i blokuje dalsze zakupy), dopłata, gdy cena doszła do poziomu, ostrzeżenie ⚠️ przy
+< 20% do likwidacji (kolejne dopiero, gdy odległość wróci powyżej 25%).
+
+**Wiadomości:** 🧪 KUP / SPRZEDAJ (paczka, % kapitału, odległość do dna, przycięcie, stan konta z lewarem i ceną
+likwidacji), pominięte sygnały z powodem, 🟦 / 🟧 / ⬜ strefy, 💰 dopłata, ⚠️ blisko likwidacji, 💥 likwidacja.
+
+**Gdzie co jest:** stan konta w `accumulation-floor-budget.json` (stary `accumulation-dry-run.json` z reguły 20% /
+core jest nieużywany, można go usunąć); historia sygnałów w tabeli `accumulation_dry_run_trade` (kolumna
+`core_btc_after` = 0, `exposure_after` = lewar). Tylko BTC; nie wycisza się w UI; wyłącza
+`ACCUMULATION_DRYRUN_ENABLED=false`. Wdrożenie: `sql/accumulation_dry_run_trade_schema.sql` (i
+`sql/price_alert_schema.sql`, jeśli tabeli `price_alert` nie ma) **przed** nową jarką.
+
+**Różnice wobec modelu:** sygnały zamiast poziomu co 2,5%; rezerwa fundingu na 30 dni zamiast do dna; bez poślizgu
+i prowizji. Na ścieżce modelu księga daje to samo w granicach 3% (`AccumulationLedgerTest`).
 
 ## 6. Otwarte decyzje i następne kroki
 
@@ -527,8 +587,8 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Sprzedaż, procent składany, runner (3.2) | `… -Dexec.mainClass=pl.tradeengine.backtest.ProfitTakingBacktest` |
 | SL i TP (3.3) | `… -Dexec.mainClass=pl.tradeengine.backtest.StopTradeBacktest` |
 | Lewar 2x i core (3.4) | `… -Dexec.mainClass=pl.tradeengine.backtest.LeveragedAccumulationBacktest` |
-| Wielkość transakcji, minimalne konto, core / kapitał, przykładowe wiadomości (3.5, 3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunReplay` |
-| Okna 2–3 lat (3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
+| Wielkość transakcji, minimalne konto, core / kapitał (3.5, 3.6) — **stara reguła 20% / core** | `git checkout 9c66987`, potem `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunReplay` |
+| Okna 2–3 lat (3.6) — **stara reguła** | `git checkout 9c66987`, potem `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Wybrany plan B, limit 3x, stopy (3.10) | `cd scripts/accumulation && python3 plan_b_3x.py` |
