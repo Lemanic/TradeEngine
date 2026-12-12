@@ -93,6 +93,15 @@ public final class MomentumAccumulationSimulator {
 
     /** Replays the three series through {@link AccumulationRule} — the same rule the live dry run uses. */
     public Result run(List<Bar> entry, List<Bar> window, List<Bar> context) {
+        return run(entry, window, context, null);
+    }
+
+    /**
+     * The same, with a {@link AccumulationRule.Gate} asked for every entry candle (research filters). The gate must
+     * look only at data closed by the entry candle's open — the non-repainting order the rule itself keeps.
+     */
+    public Result run(List<Bar> entry, List<Bar> window, List<Bar> context,
+                      java.util.function.Function<Bar, AccumulationRule.Gate> gate) {
         List<Event> events = new ArrayList<>(entry.size() + window.size() + context.size());
         entry.forEach(b -> events.add(new Event(Layer.ENTRY, b)));
         window.forEach(b -> events.add(new Event(Layer.WINDOW, b)));
@@ -104,7 +113,13 @@ public final class MomentumAccumulationSimulator {
         for (Event e : events) {
             AccumulationRule.Bar bar = toRule(e.bar());
             switch (e.layer()) {
-                case ENTRY -> rule.onEntry(bar);
+                case ENTRY -> {
+                    if (gate == null) {
+                        rule.onEntry(bar);
+                    } else {
+                        rule.onEntry(bar, gate.apply(e.bar()));
+                    }
+                }
                 case WINDOW -> rule.onWindow(bar);
                 case CONTEXT -> rule.onContext(bar);
             }

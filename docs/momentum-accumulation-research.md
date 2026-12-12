@@ -539,6 +539,54 @@ Przy dołku 30k plan wydaje więcej, niż wpłacono (pożyczka ~600 USD), i ma p
 - Limit 2x przy zakupie praktycznie nie ogranicza (najwyżej 1,8x); ryzyko pilnuje dno przetrwania. Pod 30k lewar
   rośnie już tylko przez spadek ceny: 3x przy 20k.
 
+### 3.12 Filtry, iteracja 1: bias wt1 wyższego interwału i odstępy (2026-12-12)
+
+Checkpoint przed testem: tag `accumulation-checkpoint-2026-12-12` (commit `ecee525`) — reguły z części 5.
+
+Baza: obecna reguła H4 > M15 > M5 −60/−50, odstęp 1%. Na nią (`AccumulationFilterBacktest`):
+- **bias** = wt1 ostatniej zamkniętej świecy wyższego interwału (H8, H12, D1, D2, D3, W1; H6 nie ma w aplikacji)
+  poniżej progu („wyższy interwał też nisko”) albo powyżej („kupuj dołki w trendzie wzrostowym”), progi ±25 / 0;
+- **odstęp** między zakupami w cyklu: stały 0 / 1 / 2 / 3 / 5% albo k × ATR(14) z D1 (k = 0,5 … 2).
+
+Dane: **Binance BTCUSDT M5 od 2017**. Lata **2018–2022 to nowe dane** — nic na nich nie wybierano. Miara jak w
+siatce: przewaga nad DCA minus mediana 1000 losowych zestawów z tą samą liczbą zakupów w miesiącu, w pp.
+Pełna tabela: `output/btc_accumulation_filters.csv`.
+
+| Wariant | 2018–19 | 2020–21 | 2022 | 2023–24 | 2025–26 | Nowe dane (śr.) | Zakupy vs baza |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **baza (−60/−50, 1%)** | +4,49 | +2,63 | +2,72 | +5,40 | +1,98 | **+3,28** | 100% |
+| bias D1 < +25 (lekki) | +5,39 | +2,09 | +4,13 | +5,38 | +1,90 | +3,87 | ~85% |
+| bias H12 < −25 | +6,12 | +4,06 | +3,57 | +5,67 | +1,74 | **+4,58** | ~80% |
+| bias D1 < −25 | +6,87 | +3,67 | +3,79 | +4,79 | +1,90 | **+4,77** | ~60% |
+| bias D2 < 0 | +6,31 | +2,97 | +4,12 | +4,52 | +1,10 | +4,47 | ~70% |
+| bias D3 < −25 | +5,73 | +4,75 | +2,53 | +1,20 | +2,88 | +4,33 | ~45% |
+| bias W1 < +25 | +4,37 | +3,58 | +2,72 | +1,28 | +1,02 | +3,55 | ~65% |
+| bias D1 > 0 (trend) | +0,38 | +1,86 | +0,76 | +0,80 | +0,17 | +1,00 | ~30% |
+| odstęp 0% (tylko 1 na okno) | +4,90 | +4,20 | +3,27 | +2,84 | +1,87 | +4,13 | ~145% |
+| odstęp 3% | +4,79 | +3,32 | +2,12 | +3,28 | +2,31 | +3,41 | ~75% |
+| odstęp 0,5 × ATR D1 | +5,35 | +3,10 | +2,66 | +4,07 | +2,44 | +3,70 | ~85% |
+| odstęp 1 × ATR D1 | +4,66 | +3,32 | +1,85 | +3,21 | +2,13 | +3,28 | ~65% |
+
+**Wnioski:**
+- **Baza trzyma się na nowych danych:** +3,3 pp nad losowymi w 2018–2022 (dodatnia w każdym okresie). To pierwsze
+  potwierdzenie reguły poza danymi, na których ją wybrano.
+- **Bias „w trendzie” (wyższy interwał wysoko) psuje regułę:** zostaje 10–40% zakupów i przewaga znika. Dołki
+  w silnym wzroście to nie są dobre momenty akumulacji.
+- **Bias „wyższy interwał też nisko” pomaga na nowych danych:** H12 < −25 i D1 < −25 dają +1,3–1,5 pp (ok. +40%
+  przewagi), sąsiednie progi i interwały idą w tę samą stronę (płaskowyż, nie szpilka). **Ale w 2023–26 nie
+  pomagają** (D1 < −25: 4,79 i 1,90 wobec 5,40 i 1,98) — efekt może zależeć od rynku (2018–22 miały głębokie krachy).
+- **Lekki filtr D1 < +25** wycina tylko ~15% zakupów (te przy wysokim D1) i daje mało: +0,6 pp na nowych danych,
+  bez zmian w 2023–26. Odpowiada intuicji „±25 na D1 to już duży filtr” — dopiero −25 coś zmienia.
+- **Odstępy prawie nic nie zmieniają.** Stałe 2–3% ≈ baza; ATR nie jest lepsze od stałego %. 0,5 × ATR minimalnie
+  lepsze w 4 z 5 okresów (+0,4 pp). Brak odstępu (tylko 1 zakup na okno M15) wygrywa w 2018–22, ale wyraźnie
+  przegrywa w 2023–24 — niestabilne. **1% zostaje.**
+- Ocena dotyczy samego momentu zakupu (budżet miesięczny vs DCA). Wpływ na plan ze strefą i budżetem do dna
+  (mniej alertów = większe paczki) jeszcze nie przeliczony. Okres 2018–22 jest teraz „zużyty” przez ten wybór.
+
+**Kandydat do dalszego sprawdzenia:** bias H12 albo D1 wt1 < −25 (opcjonalny filtr), na planie ze strefą i na
+pełnym cyklu. **Kolejna iteracja** (TODO.txt): stochastic jako bias, bandy (Bollinger / Keltner) na różnych
+interwałach, dokumentacja masterminda (bias albo całe przeliczenia, odstępy).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -677,6 +725,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Okna 2–3 lat (3.6) — **stara reguła** | `git checkout 9c66987`, potem `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
+| Filtry: bias wt1 i odstępy (3.12) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationFilterBacktest` (~5 min, dane `data/binance/btcusdt_m5.csv`) |
 | Strefa 30–40k, przetrwanie 20k (3.11) | `cd scripts/accumulation && python3 zone_plan.py` |
 | Wybrany plan B, limit 3x, stopy (3.10) | `cd scripts/accumulation && python3 plan_b_3x.py` |
 | Likwidacja 30k, dopłata przy 35k (3.8) | `python3 scripts/accumulation/topup_scenarios.py` (argument: miesiące spadku 50k → 20k, domyślnie 3,5) |

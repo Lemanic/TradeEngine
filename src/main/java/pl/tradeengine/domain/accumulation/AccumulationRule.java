@@ -114,17 +114,28 @@ public final class AccumulationRule {
         }
     }
 
+    /**
+     * An extra condition on one entry candle, set by the caller (research: a higher-timeframe bias, a spacing from
+     * ATR). {@code open == false} gives no signal and leaves the window unused, so a later entry trough in the same
+     * window can still buy; {@code minDropPct} replaces the configured spacing for this candle.
+     */
+    public record Gate(boolean open, double minDropPct) {}
+
     public Optional<Signal> onEntry(Bar bar) {
+        return onEntry(bar, new Gate(true, config.minDropPct()));
+    }
+
+    public Optional<Signal> onEntry(Bar bar, Gate gate) {
         if (cycle == null) {
             return Optional.empty();
         }
         cycle.high = Math.max(cycle.high, bar.high());
         cycle.low = Math.min(cycle.low, bar.low());
-        if (!bar.crossUp() || !windowOpen || windowUsed) {
+        if (!bar.crossUp() || !windowOpen || windowUsed || !gate.open()) {
             return Optional.empty();
         }
         Double last = cycle.signals.isEmpty() ? null : cycle.signals.getLast().price();
-        if (last != null && bar.close() > last * (1 - config.minDropPct() / 100)) {
+        if (last != null && bar.close() > last * (1 - gate.minDropPct() / 100)) {
             return Optional.empty();
         }
         windowUsed = true;
