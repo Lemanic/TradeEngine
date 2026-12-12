@@ -1,0 +1,275 @@
+# Akumulacja momentum BTC: wyniki i przemyślenia
+
+Stan na 2026-12-12 · branch `momentum-accumulation`.
+
+Jedno miejsce na to, co wyszło z badań i rozmów. Gdzie jest reszta:
+
+- **reguły** wariantu z lewarem 2x i core 50%, z przykładem krok po kroku: `docs/momentum-accumulation-leverage-rules.txt`;
+- **zadania i pomysły** (dywergencja, ATR, prop trading, plan bota): `TODO.txt`;
+- **jak działa wersja na sucho na prodzie**: `CLAUDE.md`, sekcja *Momentum accumulation dry run*.
+
+---
+
+## W skrócie
+
+1. **Sygnały mają małą, ale prawdziwą przewagę.** Kupując na dołkach H4 > M15 > M5 dostajesz ok. 1–2% więcej BTC
+   niż zwykłym DCA za te same pieniądze. To pobija 100% losowych wariantów, ale samo w sobie nie jest dużo.
+2. **Sprzedaż na szczytach w hossie kosztuje, w bessie pomaga.** Runner (core) to tylko pokrętło między
+   „trzymaj” a „sprzedawaj”, a drabinka wielkości zakupów nic nie dała.
+3. **Lewar zwiększa zysk i ryzyko po równo.** 2x bez stopu nie przeżywa bessy 2025–26.
+4. **Obecna definicja core puchnie.** Core to 50% każdego kupionego BTC, nigdy nie sprzedawane i częściowo na
+   pożyczce. Po kilku cyklach jest wart średnio 173% kapitału, więc strategia na stałe siedzi w ~2x longu,
+   a w bessie lewar rośnie do 9–22x.
+5. **Przy założeniu, że od 50k dno to 25k**, akumulacja z „budżetem do dna” daje 6,6× więcej BTC niż zwykłe
+   trzymanie przy tej samej stracie na dnie. To jednak **zakład, że dno się utrzyma**, a nie przewaga z sygnałów.
+   Przebicie dna oznacza likwidację (szczegóły w części 3.7).
+6. **Minimalne konto: ok. 300–400 USD**, żeby żadna transakcja nie spadła poniżej minimum Hyperliquid (10 USD).
+7. **Wersja na sucho działa na prodzie od 500 USD** (alerty w Telegramie, bez zleceń). **Na prawdziwe pieniądze
+   obecna reguła core się nie nadaje**, trzeba najpierw zmienić definicję core albo sposób ustalania wielkości zakupu.
+
+---
+
+## 1. Strategia
+
+„Chmura” to wt1 WaveTrend (9, 12, 3). Wszystko liczone jest na zamkniętych świecach.
+
+**Zakup (H4 > M15 > M5, −60 / −50):**
+- strefa (cykl): zamknięta świeca H4 z wt1 < −60 w fali w dół; kończy się 3 świece H4 po dołku H4;
+- okno: zamknięta świeca M15 z wt1 < −50 w fali w dół; trwa do dołka tej fali M15;
+- zakup: pierwszy dołek M5 w oknie (wt1 przecina wt2 w górę); jeden na okno; kolejny w tej samej strefie
+  co najmniej 1% niżej.
+
+**Sprzedaż (D1 > M15 > M5, +40 / +40):** lustro zakupu: szczyty zamiast dołków, wt1 powyżej progów.
+
+**Ile alertów:** ok. 3 strefy zakupu miesięcznie, w każdej średnio 1,5 zakupu (ok. 4,8 zakupu miesięcznie,
+seriami do 14 w dwa tygodnie). Strefy sprzedaży ok. 1,3 miesięcznie, w każdej ok. 3,4 sprzedaży.
+
+## 2. Jak oceniamy sygnały
+
+- Dane: CRYPTO:BTCUSD M5 2022-08…2026-11 (`data/btc_m5.csv`, plik poza gitem). H1/H4/D1 są złożone z M5
+  i co do świecy zgadzają się z TradingView.
+- Budżet 1000 USD miesięcznie, paczka ¼, gotówka niewydana przez 90 dni wydawana „na ślepo”. Porównanie z DCA.
+- **Ranking według przewagi nad medianą 1000 losowych zakupów** z tą samą liczbą zakupów w miesiącu.
+  Sama przewaga nad DCA myliła: w hossie losowe zakupy miały −9%, bo wygrywa szybkie wydawanie pieniędzy.
+- Parametry wybierane na latach 2023–24 (IS), sprawdzane na 2025–X 2026 (OOS). OOS jest już „zużyty”:
+  kolejne strojenie potrzebuje nowych danych (np. Binance od 2017).
+
+## 3. Co wyszło, po kolei
+
+### 3.1 Moment zakupu a DCA
+
+| | IS 2023–24 | OOS 2025–26 |
+| --- | --- | --- |
+| Przewaga nad DCA | +2,13% | +1,35% |
+| Losowe zakupy (mediana) | −3,53% | −0,69% |
+| **Nad losowymi** | **+5,66 pp** | **+2,04 pp** |
+
+- Najwięcej zależy od interwału kontekstu: H4 i D1 są dobre, H1 słaby. M15 i H1 jako okno różnią się niewiele.
+- Progi −60 / −50 leżą na płaskowyżu, nie na pojedynczym szczycie wyniku: sąsiednie progi dają podobne wyniki.
+- Rok po roku: 2023 +2,3, 2024 +4,3, 2025 +2,7, 2026 +0,1 pp.
+
+### 3.2 Sprzedaż na szczytach, procent składany, runner
+
+- W hossie (X 2022 – X 2025) każda sprzedaż przegrywa z trzymaniem: od −16% do −36%. Przy procencie składanym
+  od 1000 USD wynik to +269% wobec +491% samych zakupów, za to obsunięcie −18% zamiast −28%.
+- Na 2023 – X 2026, czyli razem ze spadkami, sprzedaż 10% z pełnym reinwestem dała +7,9% i więcej BTC.
+- Runner (część nigdy niesprzedawana) przesuwa wynik między „trzymaj” a „sprzedawaj”. Drabinka wielkości
+  zakupów 10/25/50% nic nie poprawiła.
+
+### 3.3 Stop loss i take profit
+
+Zakupy jako osobne transakcje ze stopem (1% albo ATR) i TP na sygnałach sprzedaży dają dodatnią wartość
+oczekiwaną: profit factor ~1,5–1,7 przy około połowie obsunięcia. To osobny system, nie akumulacja.
+
+### 3.4 Lewar 2x, 20% na zakup, core 50%
+
+Pełna tabela jest w `docs/momentum-accumulation-leverage-rules.txt`. Najważniejsze liczby od 1000 USD, bez
+kosztów i bez likwidacji:
+
+- 2023–24: +1289% przy obsunięciu −57%, wobec trzymania +465% / −33%;
+- 2025–26: −43% przy obsunięciu −95%;
+- margines spadł do 3,3%, więc na giełdzie przyszłaby likwidacja.
+
+### 3.5 Wielkość transakcji i najmniejsze konto
+
+Wersję na sucho (ten sam kod co na prodzie) przepuściłem przez historię 2022-10…2026-11.
+
+| | Wykonane | Pominięte | Najmniejsza | Mediana | Największa |
+| --- | --- | --- | --- | --- | --- |
+| Kupno | 54 | 189 (limit 2x pełny) | 0,33% kapitału (końcówka do 2x) | 20% kapitału | 20% kapitału |
+| Sprzedaż | 29 | 191 (nic ponad core) | 0,73% kapitału | 9,8% kapitału | 83% kapitału |
+
+Wszystkie reguły są procentowe, więc kwoty skalują się liniowo z kapitałem startowym:
+
+| Start | Zakupy < 10 USD | Sprzedaże < 10 USD |
+| --- | --- | --- |
+| 100 USD | 6 z 54 | 3 z 29 |
+| 200 USD | 2 z 54 | 0 |
+| 300 USD | 1 z 54 | 0 |
+| 400 USD i więcej | 0 | 0 |
+
+Bot i tak potrzebuje reguły „zlecenie < 10 USD → pomiń”, bo końcówka do limitu może wyjść dowolnie mała.
+
+### 3.6 Core puchnie: okna 2–3 lat
+
+Core = 50% **wszystkich kiedykolwiek kupionych BTC**, liczone w BTC, nigdy nie sprzedawane. Każdy zakup dokłada
+połowę swoich BTC na stałe. Ponieważ zakupy idą na lewarze, core jest częściowo na pożyczce, a tę pożyczkę
+spłacają tylko sprzedaże ponad core, których prawie nie ma.
+
+Wartość core po każdej transakcji, jako % kapitału:
+- najmniej 10% (pierwsze zakupy);
+- mediana **173%**;
+- najwięcej 220%;
+- na koniec 2023, 2024 i 2025: 189%, 186%, 184%.
+
+W hossie lewar spada, więc limit 2x znów pozwala kupować i strategia za każdym razem wraca do ~2x. W bessie limit
+blokuje zakupy, ale nic nie sprzedaje, więc lewar rośnie sam razem ze spadkiem ceny.
+
+Start 500 USD co kwartał. Kapitał liczony codziennie, likwidacja przy marginesie 1,25%. Funding to szacunek
+(0,01% na 8 h od całej pozycji) i **nie** jest odejmowany od kapitału:
+
+| Start | Lata | Kapitał na końcu | Trzymanie BTC | Największy spadek konta | Najwyższy lewar | Core / kapitał | Funding |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2022-10 | 2 | 4 165 | 1 630 | 57% | 2,5x | 201% | −834 |
+| 2023-01 | 2 | 6 944 | 2 825 | 57% | 2,5x | 193% | −942 |
+| 2023-04 | 2 | 3 476 | 1 449 | 57% | 2,7x | 237% | −860 |
+| 2023-07 | 2 | 4 907 | 1 759 | 57% | 2,7x | 188% | −917 |
+| 2023-10 | 2 | 3 825 | 2 116 | 57% | 2,7x | 196% | −808 |
+| 2024-01 | 2 | 1 155 | 1 035 | 64% | 2,9x | 276% | −519 |
+| 2024-04 | 2 | 363 | 478 | 94% | 9,0x | 548% | −449 |
+| 2024-07 | 2 | 88 | 467 | 97% | 20,8x | 2083% | −518 |
+| 2024-10 | 2 | 520 | 660 | 97% | 19,6x | 298% | −318 |
+| 2022-10 | 3 | 12 373 | 2 938 | 57% | 2,7x | 196% | −2 817 |
+| 2023-01 | 3 | 5 568 | 2 648 | 64% | 2,9x | 276% | −2 775 |
+| 2023-04 | 3 | 1 439 | 1 198 | 94% | 9,0x | 550% | −2 055 |
+| 2023-07 | 3 | 260 | 961 | 97% | 21,5x | 2153% | −1 859 |
+| 2023-10 | 3 | 1 825 | 1 550 | 97% | 21,5x | 301% | −1 382 |
+
+**Wniosek:** okna, które kończą się w hossie, wyraźnie biją trzymanie BTC. Okna, w które wpada spadek 2025–26,
+tracą 94–97% i zwykle kończą gorzej niż trzymanie. W oknie od 2024-07 sam funding (518 USD) jest większy niż
+końcowe 88 USD. Obecna reguła to lewarowane „kup i trzymaj”, które nigdy nie zmniejsza lewara. Wynik zależy
+od tego, w jakiej fazie rynku kończy się okno.
+
+### 3.7 Start przy 50k z założonym dnem 20–25k
+
+Założenie: BTC kosztuje 50k, a my zakładamy, że wytrzymamy spadek do 20–25k, czyli o połowę. Spadek trwa
+3–4 miesiące (w tabelach 4; przy 3 wyniki różnią się o kilka procent).
+
+Model jest uproszczony:
+- start 500 USD;
+- sygnał kupna co 2,5% spadku;
+- funding 11% rocznie od całej pozycji, margines 1,25%;
+- bez sprzedaży po drodze, bez prowizji i poślizgu;
+- na koniec cena wraca do 50k albo do 100k.
+
+Porównane sposoby dokupowania:
+- **obecny:** 20% kapitału na zakup, limit 2x w chwili zakupu;
+- **bez lewara:** 20% na zakup, maksymalnie 1x;
+- **budżet do dna −50% (albo −70%):** każdy zakup jest tak duży, żeby cała pozycja przy cenie dna straciła łącznie
+  najwyżej 50% (70%) kapitału, wliczając funding. Dolar wydany przy 50k traci do dna 50%, a przy 30k już tylko
+  17%, więc niżej zakupy same robią się kilka razy większe. Tak wygląda „agresywniej, bo jesteśmy nisko”, ale
+  policzone, a nie na oko.
+
+**Gdy dno wypada dokładnie na 25k:**
+
+| Wariant | Kupione BTC | Średnia cena | Kapitał na dnie | Lewar na dnie | Likwidacja przy | Powrót do 50k | Powrót do 100k |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Obecny 20% / 2x | 0,0198 | 44 938 | 85 | 5,8x | 20 941 | 580 | 1 568 |
+| Bez lewara | 0,0105 | 47 469 | 252 | 1,0x | ~1 000 | 514 | 1 039 |
+| **Budżet do dna −50%** | **0,0662** | **28 508** | **254** | 6,5x | 21 427 | **1 911** | **5 223** |
+| Budżet do dna −70% | 0,0927 | 28 508 | 156 | 14,8x | 23 611 | 2 475 | 7 112 |
+| Zwykłe trzymanie BTC (spot) | 0,0100 | 50 000 | 250 | 1x | brak | 500 | 1 000 |
+
+**Gdy rynek nie trzyma się założenia** (kapitał w USD):
+
+| Wariant | Dno 20k* | Zawraca przy 35k (wynik przy 50k / 100k) | Przebija do 15k | 3 miesiące czekania na dnie 25k |
+| --- | --- | --- | --- | --- |
+| Obecny 20% / 2x | **likwidacja przy 20,6k** | 578 / 1 556 | **likwidacja przy 20,6k** | 72, lewar 6,9x |
+| Bez lewara | 200 | 513 / 1 036 | 149 | 245 |
+| Budżet do dna −50% | 253, lewar 7,5x | 583 / 1 040 | **likwidacja przy 21,7k** | 209, lewar 7,9x |
+| Budżet do dna −70% | 155, lewar 17x | 616 / 1 256 | **likwidacja przy 23,4k** | 93, lewar 25x |
+| Zwykłe trzymanie BTC | 200 | 500 / 1 000 | 150 | 250 |
+
+\* W kolumnie „Dno 20k” warianty z budżetem mają ustawione dno 20k zamiast 25k.
+
+#### Czy to znaczy, że bijemy zwykłe trzymanie BTC na spocie?
+
+**W tym jednym scenariuszu tak, i to wyraźnie.** Warto jednak wiedzieć, skąd się to bierze i ile kosztuje.
+
+- **Na dnie boli tak samo.** Budżet −50% ma na dnie 254 USD, a trzymanie 250 USD: oba tracą połowę.
+  Budżet ma jednak 6,6× więcej BTC (0,0662 zamiast 0,0100). Po powrocie do 50k ma 1 911 USD zamiast 500
+  (×3,8), a przy 100k 5 223 zamiast 1 000 (×5,2).
+- **Ta przewaga nie pochodzi z sygnałów.** Sygnały dają 1–2% (część 3.1). Cała reszta pochodzi z dwóch rzeczy:
+  1. zakupy są skupione nisko, ze średnią ceną 28,5k zamiast 50k;
+  2. lewar 6–8x na dnie.
+- **To zakład na trzy rzeczy naraz:** że dno 20–25k się utrzyma, że przyjdzie szybko (3–4 miesiące) i że
+  potem będzie odbicie. Każde z tych założeń ma swój koszt:
+  - przebicie do 15k to **likwidacja (−100%)**, a trzymanie traci wtedy 70% i przeżywa;
+  - czekanie na dnie kosztuje ok. 15% kapitału miesięcznie samego fundingu przy lewarze 6–8x;
+  - jeśli dno będzie płytsze (35k), nic złego się nie dzieje, ale też nic nie zyskujemy: wynik jak przy trzymaniu.
+- **To nie jest spot, tylko perpy z lewarem.** Porównanie ze spotem jest uczciwe co do kapitału i straty na dnie,
+  ale nie co do rodzaju ryzyka: spot nie ma likwidacji ani fundingu.
+- **Uczciwie porównując:** sam lewar 2x kupiony od razu przy 50k jest zlikwidowany przy 25k. Cała wygrana
+  pochodzi z kupowania niżej, czyli z założenia o dnie.
+
+**Wniosek:** budżet do dna ma sens **tylko razem z twardym stopem na dnie**, np. zamknięcie dnia poniżej 24k
+zamyka pozycję. Wtedy największa strata jest znana z góry (ok. połowy kapitału, tyle co trzymanie na dnie),
+a nie wynosi 100% przez likwidację. Z tym stopem to kontrolowany zakład z mniej więcej symetrycznym ryzykiem
+wobec trzymania i kilka razy większym zyskiem, jeśli dno się utrzyma.
+
+## 4. Co wiemy, a czego nie
+
+**Wiemy:**
+- sygnały wybierają lepsze momenty niż losowe zakupy, ale przewaga jest mała;
+- lewar i definicja core decydują o wyniku dużo bardziej niż sygnały;
+- obecna reguła core 50% kupionego BTC z lewarem 2x nie przeżyłaby bessy na prawdziwej giełdzie.
+
+**Nie wiemy:**
+- jak wypadłby budżet do dna na prawdziwej historii z prawdziwymi sygnałami (części 3.7 to model, nie backtest);
+- jak zachowują się sygnały przed 2022 (brak danych M5);
+- ile realnie kosztuje funding na Hyperliquid w różnych fazach rynku (przyjęte 11% rocznie to stawka bazowa).
+
+## 5. Wersja na sucho na prodzie
+
+- Reguły jak w części 1. Wirtualne konto **500 USD**, 20% na zakup, limit 2x, core 50%. **Żadnych zleceń.**
+- Alerty w Telegramie:
+  - każdy zakup i sprzedaż z rzeczywistym % kapitału; przycięty zakup jest oznaczony;
+  - stan konta po transakcji z wartością core w USD i jako % kapitału;
+  - otwarcie i zamknięcie strefy (🟦 / 🟧 / ⬜);
+  - pominięte sygnały z powodem.
+- Historia sygnałów w tabeli `accumulation_dry_run_trade`, stan konta w pliku `accumulation-dry-run.json`.
+- Tylko BTC; wersji na sucho nie wycisza się w UI. Wyłącza ją zmienna `ACCUMULATION_DRYRUN_ENABLED=false`.
+- Wdrożenie: `sql/accumulation_dry_run_trade_schema.sql` (i `sql/price_alert_schema.sql`, jeśli tabeli
+  `price_alert` jeszcze nie ma) **przed** nową jarką.
+
+## 6. Otwarte decyzje i następne kroki
+
+1. **Definicja core przed prawdziwymi pieniędzmi.** Do porównania w tych samych oknach 2–3 lat, z fundingiem
+   odejmowanym od kapitału:
+   - core tylko z własnych pieniędzy: wartość core ≤ kapitał, sprzedaże najpierw spłacają pożyczkę;
+   - hamulec lewara: powyżej 3x sprzedaje też z core, aż wróci do 2x;
+   - bez lewara (1x), core 50%.
+2. **Budżet do dna jako reguła wielkości zakupu** (dno 25k, budżet −50%, stop poniżej 24k): najpierw w wersji
+   na sucho, z wiadomościami pokazującymi kwotę, % kapitału, poziom likwidacji i odległość od stopu.
+3. Minimum 10 USD na zlecenie w wersji na sucho (pominięcie z powodem), żeby zachowywała się jak przyszły bot.
+4. Pozostałe pomysły w `TODO.txt`:
+   - dywergencja na H4 jako sygnał do mocniejszego kupna;
+   - odstęp zakupów przez ATR;
+   - prop trading;
+   - plan bota na subkoncie Hyperliquid.
+
+## 7. Jak odtworzyć
+
+Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, plik poza gitem).
+
+| Co | Polecenie |
+| --- | --- |
+| Siatka parametrów zakupu / sprzedaży (3.1, 3.2) | `./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationGridBacktest` |
+| Sprzedaż, procent składany, runner (3.2) | `… -Dexec.mainClass=pl.tradeengine.backtest.ProfitTakingBacktest` |
+| SL i TP (3.3) | `… -Dexec.mainClass=pl.tradeengine.backtest.StopTradeBacktest` |
+| Lewar 2x i core (3.4) | `… -Dexec.mainClass=pl.tradeengine.backtest.LeveragedAccumulationBacktest` |
+| Wielkość transakcji, minimalne konto, core / kapitał, przykładowe wiadomości (3.5, 3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunReplay` |
+| Okna 2–3 lat (3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
+| Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
+
+Okresy siatki ustawia się przez `-Daccumulation.periods=NAZWA=RRRR-MM:RRRR-MM,...`.

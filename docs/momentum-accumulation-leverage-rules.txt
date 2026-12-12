@@ -1,6 +1,8 @@
 AKUMULACJA MOMENTUM Z LEWAREM DO 2x I CORE 50% — REGUŁY
 Zapisane: 2026-12-11 · branch momentum-accumulation
 
+Wszystkie wyniki i wnioski z badań w jednym miejscu: docs/momentum-accumulation-research.md
+
 Wariant, który w backteście dał najwyższy wynik na okresie wyboru (2023–2024).
 UWAGA: w spadkach 2025–2026 zostałby zlikwidowany (patrz punkt E i WYNIKI).
 
