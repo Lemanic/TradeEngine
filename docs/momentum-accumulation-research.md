@@ -22,7 +22,8 @@ Jedno miejsce na to, co wyszło z badań i rozmów. Gdzie jest reszta:
    a w bessie lewar rośnie do 9–22x.
 5. **Przy założeniu, że od 50k dno to 25k**, akumulacja z „budżetem do dna” daje 6,6× więcej BTC niż zwykłe
    trzymanie przy tej samej stracie na dnie. To jednak **zakład, że dno się utrzyma**, a nie przewaga z sygnałów.
-   Przebicie dna oznacza likwidację (szczegóły w części 3.7).
+   Przebicie dna oznacza likwidację (szczegóły w części 3.7). Plan „likwidacja 30k, dopłata przy 35k” wypada gorzej
+   niż budżet do dna 20k za te same pieniądze (część 3.8).
 6. **Minimalne konto: ok. 300–400 USD**, żeby żadna transakcja nie spadła poniżej minimum Hyperliquid (10 USD).
 7. **Wersja na sucho działa na prodzie od 500 USD** (alerty w Telegramie, bez zleceń). **Na prawdziwe pieniądze
    obecna reguła core się nie nadaje**, trzeba najpierw zmienić definicję core albo sposób ustalania wielkości zakupu.
@@ -217,6 +218,53 @@ zamyka pozycję. Wtedy największa strata jest znana z góry (ok. połowy kapita
 a nie wynosi 100% przez likwidację. Z tym stopem to kontrolowany zakład z mniej więcej symetrycznym ryzykiem
 wobec trzymania i kilka razy większym zyskiem, jeśli dno się utrzyma.
 
+### 3.8 Likwidacja przy 30k, dopłata 500 USD przy 35k, potem likwidacja przy 20k
+
+Pomysł: od 50k do 35k budować pozycję tak, żeby likwidacja wypadała przy 30k. Gdy cena dojdzie do 35k, dopłacić
+drugie 500 USD i kupować dalej w dół, pilnując likwidacji przy 20k.
+
+Model jak w 3.7:
+- 50k → 20k w 3,5 miesiąca, sygnał co 2,5%, funding 11% rocznie;
+- reguły bota liczą tylko pieniądze, które już są na koncie (o dopłacie nie wiedzą wcześniej);
+- do zakupów przy budżecie / likwidacji bot liczy poziomy do dna, które sam zakłada, a nie do prawdziwego dna.
+
+**Jak działa dopłata.** Przy cross margin dopłata nie zmienia pozycji, tylko zmniejsza część kupioną za pożyczone
+pieniądze. Cena likwidacji = pożyczka / (BTC × (1 − 1,25%)).
+
+| Przy 35k | Kapitał | Pożyczka | Lewar | Likwidacja |
+| --- | --- | --- | --- | --- |
+| przed dopłatą (0,0456 BTC, średnio 40 375) | 245 | 1 352 | 6,5x | 30 004 |
+| po dopłacie 500 USD | 745 | 852 | 2,1x | **18 911** |
+
+- **Dopłata 500 USD nie przenosi likwidacji na 0.** Przenosi ją na ok. 19k. Brak likwidacji wymagałby dopłaty
+  całej pożyczki, czyli 1 352 USD; wtedy konto jest jak spot 1x.
+- **Lewaru się tu nie ustawia, on wynika z pozycji i kapitału.** Dopłata obniża go z 6,5x do 2,1x. Na Hyperliquid
+  ustawienie lewara przy cross margin to tylko górna granica przy otwieraniu; ryzyko mierzy się ceną likwidacji.
+- **Po dopłacie bot prawie nie ma już czym kupować przy likwidacji 20k.** Między 18,9k a 20k zostaje mało miejsca,
+  więc do 25k dokupuje tylko ok. 0,0017 BTC (~60 USD). Dopłata idzie głównie na utrzymanie przy życiu pozycji
+  kupionej średnio po 40k.
+- **Likwidacja ustawiona dokładnie na dnie nie chroni przed tym dnem.** Przy dnie 20k następuje likwidacja przy 20k.
+  Żeby przeżyć 20k, cel musi leżeć niżej, np. 18k.
+
+**Ten sam 1 000 USD (500 teraz, 500 przy 35k) przy różnych dnach** (kapitał na dnie, w nawiasie przy 50k / 100k):
+
+| Wariant | Dno 30k | Dno 25k | Dno 20k | Dno 15k |
+| --- | --- | --- | --- | --- |
+| Likw. 30k → dopłata → bot nie kupuje | 508 (1 421 / 3 703) | 273 (1 414 / 3 696) | 37, lewar 25x | likwidacja 19,1k |
+| Likw. 30k → dopłata → likw. 20k | 507 (1 431 / 3 740) | 267 (1 451 / 3 819) | likwidacja 20,0k | likwidacja 19,6k |
+| Bez dopłaty (likw. 30k) | likwidacja | likwidacja | likwidacja | likwidacja |
+| Budżet do dna 25k −50% + dopłata | 857 (1 609 / 3 489) | 497 (**6 633 / 18 905**) | likwidacja 22,8k | likwidacja 22,8k |
+| **Budżet do dna 20k −50% + dopłata** | 925 (1 238 / 2 021) | **817** (1 681 / 3 408) | 495 (**12 498 / 32 502**) | likwidacja 18,6k |
+| Hold spot (500 przy 50k + 500 przy 35k) | 729 (1 214 / 2 429) | 607 (1 214 / 2 429) | 486 (1 214 / 2 429) | 364 (1 214 / 2 429) |
+
+**Wniosek:** plan „likwidacja 30k, potem dopłata” zużywa ryzyko przy średniej cenie 40k, czyli w najgorszym miejscu,
+jeśli dno ma być przy 20–25k. Za te same pieniądze budżet do dna 20k −50%:
+- przeżywa 20k;
+- przy dnie 25k ma 817 USD zamiast 267 i likwidację daleko (1,4k);
+- jeśli dno naprawdę wypadnie przy 20k, ma 0,40 BTC zamiast 0,047.
+
+Ginie dopiero przy przebiciu 20k, więc dalej potrzebuje stopu pod założonym dnem.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -271,5 +319,6 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Wielkość transakcji, minimalne konto, core / kapitał, przykładowe wiadomości (3.5, 3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunReplay` |
 | Okna 2–3 lat (3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
+| Likwidacja 30k, dopłata przy 35k (3.8) | `python3 scripts/accumulation/topup_scenarios.py` (argument: miesiące spadku 50k → 20k, domyślnie 3,5) |
 
 Okresy siatki ustawia się przez `-Daccumulation.periods=NAZWA=RRRR-MM:RRRR-MM,...`.
