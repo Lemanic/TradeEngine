@@ -476,6 +476,55 @@ Ten sam plan, różny tylko limit lewara. W każdej komórce: kapitał na dnie /
   po odbiciu ~2 400 USD. 3x opłaca się, jeśli szansa zejścia poniżej ~14k (po dojściu do 20k) jest mniejsza niż ok. 1 do 4.
 - Zalecenie (2026-12-12): **2x** na start; 2,5–3x dopiero po wersji na sucho.
 
+### 3.11 Dołek w strefie 30–40k, 20k tylko jako przetrwanie (2026-12-12)
+
+Doprecyzowanie: BTC ~50k, ostatni dołek 41k. Dołka spodziewamy się gdzieś w strefie 30–40k (bez strzelania w
+konkretny poziom); 20–22k to poziom, którego nie zakładamy — ma być bezpiecznym zapasem, nie celem zakupów.
+
+Budżet do dna z części 3.7–3.10 zakładał dno 20k, więc wydawał większość pieniędzy przy 20–25k. Teraz dwa
+osobne parametry (`scripts/accumulation/zone_plan.py`):
+- **dno przetrwania 20k:** przy 20k konto może stracić najwyżej X% wpłat; każdy zakup jest wyceniany tym, ile
+  straciłby do 20k, więc likwidacja zawsze leży niżej;
+- **koniec strefy zakupów (cel):** poziomy liczone do 30k (albo 32,5k / 35k), nie do 20k, więc budżet idzie
+  na 50k → 30k;
+- opcjonalnie **baza (core):** % kapitału od razu przy pierwszym sygnale.
+
+500 USD przy 50k, +500 przy 35k, limit 2x, kapitał przy 60k / 100k po danym dnie, [cena likwidacji]:
+
+| Wariant | Dno 40k | Dno 35k | Dno 30k | Dno 25k | Dno 20k | Dno 17k |
+| --- | --- | --- | --- | --- | --- | --- |
+| dotychczasowy (dno 20k, −50%) | 541 / 649 | 1 088 / 1 277 | 1 341 / 1 894 | 1 954 / 3 251 | 3 038 / 5 513 [11,0k] | 3 033 / 5 507 [11,1k] |
+| strefa → 30k, przetrwanie −50% | 573 / 761 | 1 153 / 1 484 | 1 871 / 3 230 | 1 865 / 3 224 | 1 859 / 3 219 [5,3k] | 1 856 / 3 216 [5,4k] |
+| **strefa → 30k, przetrwanie −70%** | 602 / 866 | 1 215 / 1 677 | **2 219 / 4 122** | 2 222 / 4 139 | 2 214 / 4 131 [14,0k] | 2 209 / 4 126 [14,1k] |
+| **ten sam, baza 20%** | 603 / 901 | 1 196 / 1 657 | 2 160 / 4 006 | 2 153 / 3 998 | 2 145 / 3 991 [13,7k] | 2 141 / 3 986 [13,8k] |
+| strefa → 30k, przetrwanie −80% | 616 / 918 | 1 245 / 1 774 | 2 292 / 4 333 | 2 284 / 4 324 | 2 276 / 4 316 [15,6k] | 2 271 / 4 311 [15,7k] |
+| strefa → 32,5k, przetrwanie −70% | 619 / 929 | 1 251 / 1 792 | 2 042 / 3 780 | 2 035 / 3 773 | 2 028 / 3 765 [13,5k] | 2 024 / 3 761 [13,6k] |
+| strefa → 35k, przetrwanie −70% | 642 / 1 011 | 1 296 / 1 935 | 1 931 / 3 563 | 1 924 / 3 557 | 1 917 / 3 550 [13,2k] | 1 914 / 3 546 [13,3k] |
+| hold spot (500 przy 50k + 500 przy 35k) | 600 / 1 000 | 1 457 / 2 429 | 1 457 / 2 429 | 1 457 / 2 429 | 1 457 / 2 429 | 1 457 / 2 429 |
+
+Paczki w wariancie „strefa → 30k, przetrwanie −70%, baza 20%” (zakup na każdym poziomie 2,5%):
+
+| Cena | Paczka | % kapitału | Lewar po | Likwidacja |
+| --- | --- | --- | --- | --- |
+| 50 000 (1. sygnał) | 123 USD (baza 100 + paczka 23) | 25% | 0,25x | brak |
+| 48 750 → 35 000 | 23–31 USD za poziom | 5–7,5% | do 1x | brak |
+| 35 000 | dopłata +500 USD | | 0,44x | brak |
+| 34 100 → 30 000 | 175–193 USD za poziom | 20–25% | do 1,8x | 13 300 |
+| poniżej 30 000 | 0 — budżet wydany, czekamy | | rośnie sam do 3x przy 20k | ~13 700 |
+
+**Wnioski:**
+- Przy dołku **30k i niżej** wariant −70% daje ok. 1,5× wynik trzymania przy 60k i 1,6–1,7× przy 100k, a przeżywa
+  nawet 17k (likwidacja ~14k). Dotychczasowy plan (dno 20k) przy dołku 30k wypada gorzej: 1 341 / 1 894.
+- Przy dołku **35–40k** każdy wariant jest na poziomie trzymania albo gorzej (przy 35k: ok. 1 200–1 300 zamiast
+  1 457 przy 60k). Trzymanie wydaje całe 1 000 USD od razu; plan trzyma rezerwę na 30k. Tego nie da się mieć
+  jednocześnie: im wcześniej kończy się strefa (35k), tym lepiej przy płytkim dołku i gorzej przy 30k.
+- **−70% na przetrwaniu** to rozsądny środek: −50% kupuje za mało, −80% zyskuje niewiele (+3–5%), a likwidacja
+  podchodzi do 15,6k.
+- **Baza 20%** prawie nic nie zmienia w wyniku (±3–4%), ale daje pozycję od pierwszego sygnału, gdyby cena od razu
+  odbiła.
+- Limit 2x przy zakupie praktycznie nie ogranicza (najwyżej 1,8x); ryzyko pilnuje dno przetrwania. Pod 30k lewar
+  rośnie już tylko przez spadek ceny: 3x przy 20k.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -615,6 +664,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Okna 2–3 lat (3.6) — **stara reguła** | `git checkout 9c66987`, potem `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
+| Strefa 30–40k, przetrwanie 20k (3.11) | `cd scripts/accumulation && python3 zone_plan.py` |
 | Wybrany plan B, limit 3x, stopy (3.10) | `cd scripts/accumulation && python3 plan_b_3x.py` |
 | Likwidacja 30k, dopłata przy 35k (3.8) | `python3 scripts/accumulation/topup_scenarios.py` (argument: miesiące spadku 50k → 20k, domyślnie 3,5) |
 
