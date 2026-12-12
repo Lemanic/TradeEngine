@@ -25,6 +25,7 @@ Jedno miejsce na to, co wyszło z badań i rozmów. Gdzie jest reszta:
    jeden zakup tuż nad dnem, patrz uwaga w 3.7). To jednak **zakład, że dno się utrzyma**, a nie przewaga z sygnałów.
    Przebicie dna oznacza likwidację (szczegóły w części 3.7). Plan „likwidacja 30k, dopłata przy 35k” wypada gorzej
    niż budżet do dna 20k za te same pieniądze (część 3.8).
+   Parametry (część 3.9): strata na dnie −50% (większa jest gorsza), limit lewara 2x albo 3x, stop pod dnem.
 6. **Minimalne konto: ok. 300–400 USD**, żeby żadna transakcja nie spadła poniżej minimum Hyperliquid (10 USD).
 7. **Wersja na sucho działa na prodzie od 500 USD** (alerty w Telegramie, bez zleceń). **Na prawdziwe pieniądze
    obecna reguła core się nie nadaje**, trzeba najpierw zmienić definicję core albo sposób ustalania wielkości zakupu.
@@ -326,6 +327,68 @@ Bez limitu lewar dochodził do 16x przez jeden zakup 5 779 USD przy 20 053; to z
 Na Hyperliquid lewar w ustawieniach konta musi być wyższy niż limit bota (np. 5x przy limicie 3x), bo od niego
 zależy depozyt przy otwieraniu. Limit 3x pilnuje bot, nie giełda.
 
+### 3.9 Parametry: strata na dnie × limit lewara, przetrwanie
+
+Siatka (`scripts/accumulation/parameter_grid.py`, model jak w 3.7–3.8, spadek 3,5 miesiąca). „Pod dnem” to odległość
+ceny likwidacji poniżej założonego dna, czyli **zapas na pomyłkę co do dna**.
+
+**A. 500 USD, założone dno 25k** (kapitał w USD; hold: 250 na dnie, 500 przy 50k, 200 przy 20k, 150 przy 15k):
+
+| Strata na dnie | Limit | BTC | Średnia | Na dnie | Likwidacja (pod dnem) | 50k | 100k | Dno 20k | Dno 15k |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **−50%** | **2x** | 0,0245 | 33 780 | 277 | **13 847 (45%)** | 889 | 2 113 | 151 | 24 |
+| **−50%** | **3x** | 0,0340 | 31 734 | 263 | **17 482 (30%)** | 1 112 | 2 810 | 87 | likw. |
+| −50% | 4x | 0,0422 | 30 561 | 257 | 19 149 (23%) | 1 311 | 3 419 | 39 | likw. |
+| −50% | 5x | 0,0527 | 29 486 | 255 | 20 424 (18%) | 1 572 | 4 207 | likw. | likw. |
+| −70% | 2x | 0,0226 | 36 643 | 227 | 15 131 (39%) | 792 | 1 922 | 111 | likw. |
+| −70% | 3x | 0,0311 | 34 440 | 196 | 18 927 (24%) | 973 | 2 526 | 35 | likw. |
+| −90% | 2x | 0,0217 | 38 647 | 194 | 16 259 (35%) | 735 | 1 818 | 82 | likw. |
+| −90% | 3x | 0,0291 | 36 643 | 149 | 20 109 (20%) | 876 | 2 329 | likw. | likw. |
+
+**B. 500 + 500 USD przy 35k, założone dno 20k** (hold: 486 na dnie, 1 214 przy 50k, 389 przy 16k, 291 przy 12k):
+
+| Strata na dnie | Limit | BTC | Średnia | Na dnie | Likwidacja (pod dnem) | 50k | 100k | Dno 16k | Dno 12k |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **−50%** | **2x** | 0,0616 | 26 874 | 561 | **11 026 (45%)** | 2 409 | 5 489 | 307 | 52 |
+| **−50%** | **3x** | 0,0850 | 25 320 | 531 | **13 920 (30%)** | 3 080 | 7 328 | 181 | likw. |
+| −50% | 4x | 0,1119 | 24 176 | 515 | 15 591 (22%) | 3 872 | 9 466 | 54 | likw. |
+| −50% | 5x | 0,1304 | 23 591 | 514 | 16 263 (19%) | 4 426 | 10 946 | likw. | likw. |
+| −70% | 2x | 0,0565 | 29 176 | 463 | 11 948 (40%) | 2 158 | 4 982 | 230 | likw. |
+| −70% | 3x | 0,0784 | 27 375 | 401 | 15 071 (25%) | 2 752 | 6 671 | 78 | likw. |
+| −90% | 2x | 0,0542 | 30 834 | 392 | 12 944 (35%) | 2 019 | 4 731 | 168 | likw. |
+| −90% | 3x | 0,0722 | 29 210 | 311 | 15 888 (21%) | 2 477 | 6 088 | likw. | likw. |
+
+Gdy cena zawraca wcześniej (35k w A, 30k w B), wszystkie warianty kończą przy 50k na poziomie 586–655 (A)
+albo 1 238–1 429 (B), czyli trochę lepiej niż hold: nic nie tracimy, ale też niewiele zyskujemy.
+
+**Wnioski:**
+- **Większa dopuszczalna strata nie daje większej pozycji, tylko gorszą.** Przy −70% i −90% zakupy są większe od
+  początku, czyli przy wysokich cenach: średnia rośnie (w A przy 2x: 33,8k → 38,6k), limit lewara wypełnia się
+  wcześniej i nisko nie ma już za co kupować. Mniej BTC, mniej kapitału na dnie, likwidacja bliżej dna.
+  **−50% jest najlepsze w każdym wierszu.**
+- **Dno nie powinno być likwidacją.** Dno to poziom, który chcemy przeżyć. Likwidacja na dnie oznacza, że
+  trafienie w dno zeruje konto. Potrzebny jest zapas pod dnem, bo dna nikt nie zna co do tysiąca.
+- **O wielkości pozycji i przetrwaniu decyduje limit lewara:**
+
+  | Limit | BTC w A / w B (hold: 0,0100 / 0,0243) | Likwidacja pod dnem | Przeżywa dno niższe o |
+  | --- | --- | --- | --- |
+  | 2x | 0,025 / 0,062 (2,5×) | 45% | ok. 40% |
+  | 3x | 0,034 / 0,085 (3,5×) | 30% | ok. 20–25% |
+  | 4x | 0,042 / 0,112 (4,5×) | 22% | ok. 15–20%, ledwo |
+  | 5x | 0,053 / 0,130 (5,3×) | 18% | nie przeżywa 20% niżej |
+
+#### Ściąga parametrów
+
+| Parametr | Co robi | Zalecane | Uwagi |
+| --- | --- | --- | --- |
+| Założone dno | Poziom, który konto ma przeżyć; zakupy rosną, im bliżej niego | 25k (A) albo 20k (B) | To założenie, nie wiedza; najważniejszy parametr |
+| Strata na dnie | Ile kapitału może zabrać spadek do dna | **−50%** | Więcej = zakupy wyżej, mniej BTC, gorzej |
+| Limit lewara przy zakupie | Górna granica pozycji / kapitał w chwili zakupu | **2x** (spokojnie) albo **3x** | Decyduje o pozycji i o likwidacji pod dnem |
+| Lewar w ustawieniach HL | Depozyt przy otwieraniu | wyższy niż limit bota, np. 5x | Ryzyko pilnuje bot, nie giełda |
+| Dopłata | Obniża pożyczkę i cenę likwidacji, daje paliwo na zakupy niżej | 500 USD przy 35k (B) | Bot nie zakłada jej z góry |
+| Stop pod dnem | Zamyka pozycję przed likwidacją, strata znana z góry | np. zamknięcie dnia 5–10% pod dnem | Bez niego przebicie dna = −100% |
+| Minimalne zlecenie | Limit Hyperliquid | 10 USD | Mniejsze zakupy pomijać |
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -380,6 +443,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Wielkość transakcji, minimalne konto, core / kapitał, przykładowe wiadomości (3.5, 3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunReplay` |
 | Okna 2–3 lat (3.6) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDryRunWindows` |
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
+| Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Likwidacja 30k, dopłata przy 35k (3.8) | `python3 scripts/accumulation/topup_scenarios.py` (argument: miesiące spadku 50k → 20k, domyślnie 3,5) |
 
 Okresy siatki ustawia się przez `-Daccumulation.periods=NAZWA=RRRR-MM:RRRR-MM,...`.
