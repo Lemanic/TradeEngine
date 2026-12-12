@@ -42,6 +42,10 @@ public class AccumulationZoneFilterBacktest {
                    boolean liquidated, double minLiqDistance, boolean toppedUp) {}
 
     public static void main(String[] args) throws Exception {
+        if (Arrays.asList(args).contains("waves")) {
+            waves();
+            return;
+        }
         if (Arrays.asList(args).contains("pairs")) {
             pairs();
             return;
@@ -178,6 +182,141 @@ public class AccumulationZoneFilterBacktest {
                     btcs.stream().mapToDouble(x -> x[i] / x[0]).sorted().toArray()[btcs.size() / 2],
                     wins[v], r.length, closest[v] * 100);
         }
+    }
+
+    /**
+     * „Limit of plays since the last TP” (part 3.20): after every executed sale a new wave may buy at most N times,
+     * each buy an equal share of the cash left for the remaining plays, no leverage; then it waits. The next sale
+     * alert closes the whole position — regardless of profit (FULL) or only in profit (PROFIT). Same alerts, windows
+     * and deposits (500 + 500 at −30%) as the zone plan, which is shown alongside (base 30%).
+     */
+    static void waves() throws Exception {
+        AccumulationFilterBacktest.Data data = AccumulationFilterBacktest.load(Path.of("data/binance/btcusdt_m5.csv"));
+        List<Bar> d1 = data.bars().get(Timeframe.D1);
+        List<Alert> alerts = merge(buys(data, null), sales(data));
+        int[] plays = {3, 5, 8};
+        double[] shares = {1.0, 0.5};
+        List<String> names = new ArrayList<>(List.of("plan ze strefą (baza 30%)"));
+        for (double share : shares) {
+            for (int n : plays) {
+                String what = share == 1 ? "zamknij " : "sprzedaj 50% ";
+                names.add("N=" + n + " " + what + "zawsze");
+                names.add("N=" + n + " " + what + "z zyskiem");
+            }
+        }
+        int k = names.size();
+        double[][] ratio = new double[29][];
+        double[] dd = new double[k];
+        int[] waves = new int[k];
+        int[] lossWaves = new int[k];
+        double[] waveResult = new double[k];
+        int w = 0;
+        for (LocalDate start = LocalDate.of(2018, 4, 1); !start.plusMonths(MONTHS).isAfter(LocalDate.of(2026, 11, 1)); start = start.plusMonths(3)) {
+            Instant from = start.atStartOfDay(ZoneOffset.UTC).toInstant();
+            Instant to = start.plusMonths(MONTHS).atStartOfDay(ZoneOffset.UTC).toInstant();
+            double startPrice = priceAt(d1, from);
+            double[] r = new double[k];
+            Outcome zone = run(d1, alerts, from, to, startPrice, 0.3);
+            r[0] = zone.equity() / zone.hold();
+            dd[0] = Math.max(dd[0], zone.maxDrawdown());
+            int col = 1;
+            for (double share : shares) for (int n : plays) {
+                for (boolean always : new boolean[]{true, false}) {
+                    double[] o = wave(d1, alerts, from, to, startPrice, n, always, share);
+                    r[col] = o[0] / o[1];
+                    dd[col] = Math.max(dd[col], o[2]);
+                    waves[col] += (int) o[3];
+                    lossWaves[col] += (int) o[4];
+                    waveResult[col] += o[5];
+                    col++;
+                }
+            }
+            ratio[w++] = r;
+            StringBuilder line = new StringBuilder(String.format(Locale.ROOT, "%s %7.0f |", start.toString().substring(0, 7), startPrice));
+            for (double x : r) {
+                line.append(String.format(Locale.ROOT, " %5.2f |", x));
+            }
+            if (w == 1) {
+                System.out.println("kolumny: " + String.join(" | ", names));
+            }
+            System.out.println(line);
+        }
+        System.out.println();
+        for (int c = 0; c < k; c++) {
+            final int i = c;
+            double[] x = Arrays.stream(ratio, 0, w).mapToDouble(a -> a[i]).sorted().toArray();
+            long better = Arrays.stream(ratio, 0, w).filter(a -> a[i] > a[0] + 1e-9).count();
+            System.out.printf(Locale.ROOT, "%-28s kapitał/hold: średnio %.3f, mediana %.3f, najgorzej %.3f, najlepiej %.3f · lepszy od planu w %d z %d · najgorsze obsunięcie %.0f%%%s%n",
+                    names.get(c), Arrays.stream(x).average().orElse(Double.NaN), x[x.length / 2], x[0], x[x.length - 1], better, w, dd[c] * 100,
+                    c == 0 ? "" : String.format(Locale.ROOT, " · zamkniętych fal %d, ze stratą %d%%, średnio %+.1f%% na falę",
+                            waves[c], Math.round(100.0 * lossWaves[c] / Math.max(1, waves[c])), waveResult[c] / Math.max(1, waves[c]) * 100));
+        }
+    }
+
+    /** {equity at the end, hold, max drawdown, closed waves, closed at a loss, sum of wave returns}. */
+    static double[] wave(List<Bar> d1, List<Alert> alerts, Instant from, Instant to, double start, int plays, boolean always,
+                         double sellShare) {
+        double cash = 500;
+        double btc = 0;
+        double cost = 0;
+        int used = 0;
+        boolean toppedUp = false;
+        double holdBtc = 500 / start;
+        double peak = 500;
+        double maxDd = 0;
+        int closed = 0;
+        int losses = 0;
+        double sum = 0;
+        int ai = 0;
+        while (ai < alerts.size() && alerts.get(ai).time().isBefore(from)) {
+            ai++;
+        }
+        for (Bar day : d1) {
+            Instant close = day.closeTime().toInstant();
+            if (close.isBefore(from) || !day.openTime().toInstant().isBefore(to)) {
+                continue;
+            }
+            while (ai < alerts.size() && !alerts.get(ai).time().isAfter(close)) {
+                Alert a = alerts.get(ai++);
+                if (!toppedUp && a.price() <= start * 0.7) {
+                    toppedUp = true;
+                    cash += 500;
+                    holdBtc += 500 / a.price();
+                }
+                if (a.buy()) {
+                    if (used < plays && cash >= 10) {
+                        double usd = cash / (plays - used);
+                        cash -= usd;
+                        btc += usd / a.price();
+                        cost += usd;
+                        used++;
+                    }
+                } else if (btc > 0 && used > 0 && (always || btc * a.price() > cost)) {
+                    // once per wave (after buys of it): the share sold closes the wave, what stays is a core
+                    // that later waves add to
+                    double qty = btc * sellShare;
+                    double soldCost = cost * sellShare;
+                    double proceeds = qty * a.price();
+                    closed++;
+                    losses += proceeds < soldCost ? 1 : 0;
+                    sum += proceeds / soldCost - 1;
+                    cash += proceeds;
+                    btc -= qty;
+                    cost -= soldCost;
+                    used = 0;
+                }
+            }
+            if (!toppedUp && day.close() <= start * 0.7) {
+                toppedUp = true;
+                cash += 500;
+                holdBtc += 500 / day.close();
+            }
+            double equity = cash + btc * day.close();
+            peak = Math.max(peak, equity);
+            maxDd = Math.max(maxDd, 1 - Math.min(equity, cash + btc * day.low()) / peak);
+        }
+        double end = priceAt(d1, to.minusSeconds(1));
+        return new double[]{cash + btc * end, holdBtc * end, maxDd, closed, losses, sum};
     }
 
     static List<Alert> buys(AccumulationFilterBacktest.Data d, Function<Bar, AccumulationRule.Gate> gate) {

@@ -779,6 +779,48 @@ CRYPTO:BTCUSD, sygnały reguły (przed decyzją księgi, czyli także te, które
 Transakcji jest mniej niż sygnałów: plan pomija zakupy powyżej ostatniego zakupu i poniżej 10 USD, a sprzedaż
 wykonuje tylko przy pożyczce do spłaty.
 
+### 3.20 Risk management: dokładki w mocnym spadku i „limit zagrań od ostatniego TP” (2026-12-12)
+
+**Dokładki obecnego planu w mocnym spadku** (księga wersji na sucho, baza 30%, alert co 3–4% spadku, 4 dni między
+alertami; 500 USD + 500 przy 35k):
+
+| Cena | Zakup | % kapitału | BTC razem | Śr. cena | Lewar | Likwidacja |
+| --- | --- | --- | --- | --- | --- | --- |
+| 47 000 | 174 USD (baza 150) | 34,9% | 0,0037 | 47 000 | 0,35x | brak |
+| 45 500 → 36 500 | 32 → 55 USD | 6,5% → 12,6% | 0,0106 | 42 610 | 0,89x | brak |
+| 35 000 | dopłata +500, zakup 228 USD | 24,8% | 0,0171 | 39 711 | 0,65x | brak |
+| 33 800 → 30 000 | 197 → 255 USD | 22% → 33% | 0,0468 | 34 610 | 1,80x | 13 535 |
+| 28 500 / 26 000 | 0 (budżet wykorzystany / limit 2x) | — | 0,0468 | 34 610 | 2,07x przy 26k | ~13 600 |
+
+**Pomysł użytkownika — limit zagrań od ostatniego TP** (`-Dexec.args=waves`): po każdej sprzedaży nowa fala może
+kupić najwyżej N razy (każdy zakup = równa część gotówki na pozostałe zagrania, **bez lewara**), potem czeka;
+najbliższy alert sprzedaży zamyka falę — całość albo 50% (raz na falę, reszta zostaje jako core), zawsze albo
+tylko z zyskiem. Te same alerty (H4>M15>M5 / D1>M15>M5), okna i wpłaty co plan ze strefą. Kapitał / hold:
+
+| Wariant | Średnio | Mediana | Najgorzej | Najlepiej | Lepszy od planu | Najgorsze obsunięcie | Fale ze stratą |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| plan ze strefą (baza 30%, lewar do 2x) | 0,845 | **0,857** | 0,317 | 1,323 | — | **95%** | — |
+| N=3, zamknij całość zawsze | 0,782 | 0,704 | 0,251 | 1,437 | 15 z 29 | 69% | 18% |
+| N=5, zamknij całość zawsze | 0,753 | 0,655 | 0,174 | 1,425 | 13 z 29 | 68% | 17% |
+| N=8, zamknij całość zawsze | 0,735 | 0,606 | 0,139 | 1,628 | 13 z 29 | 67% | 15% |
+| **N=3, sprzedaj 50% zawsze** | **0,856** | 0,805 | **0,483** | 1,409 | **17 z 29** | **70%** | 28% |
+| N=3, sprzedaj 50% tylko z zyskiem | 0,836 | 0,793 | 0,474 | 1,225 | 20 z 29 | 72% | 0% |
+| N=5, sprzedaj 50% zawsze | 0,804 | 0,714 | 0,333 | 1,415 | 16 z 29 | 69% | 29% |
+
+Wybrane okna (kapitał / hold): krach i hossa 2019-10: plan 1,31, N=3 50% 0,48, N=3 całość 0,25; bessa 2021-04
+(spadek −70%): plan 0,57 (2% od likwidacji), N=3 50% 1,15, N=3 całość 1,26; bessa 2022-04: plan 0,98, N=3 50% 1,41.
+
+**Wnioski:**
+- **Limit zagrań to prawdziwe zarządzanie ryzykiem:** najgorsze obsunięcie 67–72% zamiast 95%, bez lewara i bez
+  likwidacji; w bessach (2021–22) 1,1–1,6× hold, gdzie plan ze strefą ledwo przeżył.
+- **Koszt: hossa.** Zamknięcie całości na pierwszym TP wyrzuca z rynku na resztę wzrostu (2019–20: 0,15–0,3 holdu
+  wobec 1,3 planu). Dlatego pełne zamykanie przegrywa średnio (0,74–0,78).
+- **Najlepszy kompromis: N=3 i sprzedaż 50% raz na falę** (reszta jako core): średnio 0,856 (≥ plan), najgorsze
+  okno 0,48 zamiast 0,32, obsunięcie 70% zamiast 95%, lepszy od planu w 17 z 29 okien. Mniejsze N jest lepsze
+  (pieniądze pracują wcześniej); „tylko z zyskiem” zmniejsza straty fal, ale nie poprawia wyniku.
+- To zestaw inny niż plan ze strefą (spot zamiast lewara, sprzedaż w każdej fali), więc do decyzji, czy zastąpić
+  nim plan w wersji na sucho, czy prowadzić obok. Wersja na sucho na razie bez zmian.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -920,6 +962,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Limit zagrań od ostatniego TP (3.20) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=waves` |
 | Pary interwałów na planie ze strefą (3.18) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationZoneFilterBacktest -Dexec.args=pairs`; Pine pary: `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationBestPineExport` |
 | Dynamiczne dostrajanie, walk-forward (3.17) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationWalkForwardBacktest [-Dexec.args=binance]` |
 | Wszystkie interwały na hossie (3.15) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest` (~15 min); kontrola na Binance: `-Dexec.args="binance H8>M10>M5,H4>M15>M5"` |
