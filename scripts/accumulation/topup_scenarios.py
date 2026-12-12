@@ -67,7 +67,7 @@ def liq_target(target, plan_to=None):
     return size
 
 
-def floor_budget(floor, keep):
+def floor_budget(floor, keep, max_lev=None):
     """Equity at `floor` (less the funding still to pay) never below `keep` of everything deposited so far, spread
     evenly over the levels left — lower buys get bigger. Counts only money already in the account: the 500 USD top-up
     is not known before it comes."""
@@ -77,7 +77,10 @@ def floor_budget(floor, keep):
         left = steps_to(p, floor)
         funding_left = a.btc * p * FUNDING_APR / 365 * DAYS * left
         room = a.equity(floor) - keep * a.deposited - funding_left
-        return max(0.0, room / left) * p / (p - floor)
+        usd = max(0.0, room / left) * p / (p - floor)
+        if max_lev is not None:   # without it one signal just above the floor buys several times the capital
+            usd = min(usd, max(0.0, max_lev * a.equity(p) - a.btc * p))
+        return usd
     return size
 
 
@@ -132,7 +135,9 @@ if __name__ == "__main__":
                 ("dopłata, potem bot kupuje z likwidacją na 20k", liq_target(30_000, 35_000), 500, liq_target(20_000)),
                 ("bez dopłaty (likwidacja 30k)", liq_target(30_000, 35_000), 0, nothing),
                 ("budżet do dna 25k −50%, ta sama dopłata", floor_budget(25_000, 0.5), 500, floor_budget(25_000, 0.5)),
-                ("budżet do dna 20k −50%, ta sama dopłata", floor_budget(20_000, 0.5), 500, floor_budget(20_000, 0.5))):
+                ("budżet do dna 20k −50%, ta sama dopłata", floor_budget(20_000, 0.5), 500, floor_budget(20_000, 0.5)),
+                ("budżet do dna 20k −50%, limit 3x, dopłata", floor_budget(20_000, 0.5, 3), 500, floor_budget(20_000, 0.5, 3)),
+                ("budżet do dna 20k −50%, limit 2x, dopłata", floor_budget(20_000, 0.5, 2), 500, floor_budget(20_000, 0.5, 2))):
             a, out = run(phase1, dep, phase2, bottom)
             row(name, a, out, bottom)
         btc = 500 / START + 500 / 35_000

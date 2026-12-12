@@ -20,8 +20,9 @@ Jedno miejsce na to, co wyszło z badań i rozmów. Gdzie jest reszta:
 4. **Obecna definicja core puchnie.** Core to 50% każdego kupionego BTC, nigdy nie sprzedawane i częściowo na
    pożyczce. Po kilku cyklach jest wart średnio 173% kapitału, więc strategia na stałe siedzi w ~2x longu,
    a w bessie lewar rośnie do 9–22x.
-5. **Przy założeniu, że od 50k dno to 25k**, akumulacja z „budżetem do dna” daje 6,6× więcej BTC niż zwykłe
-   trzymanie przy tej samej stracie na dnie. To jednak **zakład, że dno się utrzyma**, a nie przewaga z sygnałów.
+5. **Przy założeniu, że od 50k dno to 25k**, akumulacja z „budżetem do dna” i limitem lewara 3x daje ok. 3,5×
+   więcej BTC niż zwykłe trzymanie przy tej samej stracie na dnie (wcześniej zapisane 6,6× było zawyżone przez
+   jeden zakup tuż nad dnem, patrz uwaga w 3.7). To jednak **zakład, że dno się utrzyma**, a nie przewaga z sygnałów.
    Przebicie dna oznacza likwidację (szczegóły w części 3.7). Plan „likwidacja 30k, dopłata przy 35k” wypada gorzej
    niż budżet do dna 20k za te same pieniądze (część 3.8).
 6. **Minimalne konto: ok. 300–400 USD**, żeby żadna transakcja nie spadła poniżej minimum Hyperliquid (10 USD).
@@ -169,7 +170,14 @@ Porównane sposoby dokupowania:
 - **budżet do dna −50% (albo −70%):** każdy zakup jest tak duży, żeby cała pozycja przy cenie dna straciła łącznie
   najwyżej 50% (70%) kapitału, wliczając funding. Dolar wydany przy 50k traci do dna 50%, a przy 30k już tylko
   17%, więc niżej zakupy same robią się kilka razy większe. Tak wygląda „agresywniej, bo jesteśmy nisko”, ale
-  policzone, a nie na oko.
+  policzone, a nie na oko;
+- **budżet do dna z limitem 3x (2x):** to samo, ale żaden zakup nie podnosi lewara powyżej 3x (2x) w chwili zakupu.
+
+> **Uwaga (poprawka 2026-12-12):** budżet do dna **bez limitu lewara** jest zawyżony. Wielkość zakupu rośnie jak
+> cena / (cena − dno), więc sygnał tuż nad dnem kupuje więcej niż cały kapitał. Przy dnie 25k jeden zakup 694 USD
+> przy 25 240 (1% nad dnem) podbił lewar z 3,6x do 6,5x i to on dał większość „6,6× więcej BTC”. W części 3.8
+> jeden zakup 5 779 USD przy 20 053 dał lewar 16x. Taki wynik zależy od tego, czy sygnał trafi tuż nad dnem, czyli
+> od szczęścia. Wiarygodne są wiersze z limitem; wiersze bez limitu zostają dla porównania.
 
 **Gdy dno wypada dokładnie na 25k:**
 
@@ -177,8 +185,10 @@ Porównane sposoby dokupowania:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Obecny 20% / 2x | 0,0198 | 44 938 | 85 | 5,8x | 20 941 | 580 | 1 568 |
 | Bez lewara | 0,0105 | 47 469 | 252 | 1,0x | ~1 000 | 514 | 1 039 |
-| **Budżet do dna −50%** | **0,0662** | **28 508** | **254** | 6,5x | 21 427 | **1 911** | **5 223** |
-| Budżet do dna −70% | 0,0927 | 28 508 | 156 | 14,8x | 23 611 | 2 475 | 7 112 |
+| **Budżet do dna −50%, limit 3x** | **0,0346** | **31 413** | **266** | 3,3x | 17 543 | **1 132** | **2 864** |
+| Budżet do dna −50%, limit 2x | 0,0249 | 33 407 | 280 | 2,2x | 13 924 | 902 | 2 145 |
+| Budżet do dna −50%, bez limitu (zawyżone) | 0,0662 | 28 508 | 254 | 6,5x | 21 427 | 1 911 | 5 223 |
+| Budżet do dna −70%, bez limitu (zawyżone) | 0,0927 | 28 508 | 156 | 14,8x | 23 611 | 2 475 | 7 112 |
 | Zwykłe trzymanie BTC (spot) | 0,0100 | 50 000 | 250 | 1x | brak | 500 | 1 000 |
 
 **Gdy rynek nie trzyma się założenia** (kapitał w USD):
@@ -187,8 +197,10 @@ Porównane sposoby dokupowania:
 | --- | --- | --- | --- | --- |
 | Obecny 20% / 2x | **likwidacja przy 20,6k** | 578 / 1 556 | **likwidacja przy 20,6k** | 72, lewar 6,9x |
 | Bez lewara | 200 | 513 / 1 036 | 149 | 245 |
-| Budżet do dna −50% | 253, lewar 7,5x | 583 / 1 040 | **likwidacja przy 21,7k** | 209, lewar 7,9x |
-| Budżet do dna −70% | 155, lewar 17x | 616 / 1 256 | **likwidacja przy 23,4k** | 93, lewar 25x |
+| **Budżet do dna −50%, limit 3x** | 260, lewar 3,2x | 583 / 1 040 | **likwidacja przy 17,7k** | 242, lewar 3,6x |
+| Budżet do dna −50%, limit 2x | 270, lewar 2,1x | 583 / 1 040 | 25, lewar 15x | 263, lewar 2,4x |
+| Budżet do dna −50%, bez limitu | 253, lewar 7,5x | 583 / 1 040 | **likwidacja przy 21,7k** | 209, lewar 7,9x |
+| Budżet do dna −70%, bez limitu | 155, lewar 17x | 616 / 1 256 | **likwidacja przy 23,4k** | 93, lewar 25x |
 | Zwykłe trzymanie BTC | 200 | 500 / 1 000 | 150 | 250 |
 
 \* W kolumnie „Dno 20k” warianty z budżetem mają ustawione dno 20k zamiast 25k.
@@ -197,16 +209,17 @@ Porównane sposoby dokupowania:
 
 **W tym jednym scenariuszu tak, i to wyraźnie.** Warto jednak wiedzieć, skąd się to bierze i ile kosztuje.
 
-- **Na dnie boli tak samo.** Budżet −50% ma na dnie 254 USD, a trzymanie 250 USD: oba tracą połowę.
-  Budżet ma jednak 6,6× więcej BTC (0,0662 zamiast 0,0100). Po powrocie do 50k ma 1 911 USD zamiast 500
-  (×3,8), a przy 100k 5 223 zamiast 1 000 (×5,2).
+- **Na dnie boli tak samo.** Budżet −50% z limitem 3x ma na dnie 266 USD, a trzymanie 250 USD: oba tracą mniej
+  więcej połowę. Budżet ma jednak 3,5× więcej BTC (0,0346 zamiast 0,0100). Po powrocie do 50k ma 1 132 USD
+  zamiast 500 (×2,3), a przy 100k 2 864 zamiast 1 000 (×2,9). Likwidacja wypada przy 17,5k, 30% pod dnem.
 - **Ta przewaga nie pochodzi z sygnałów.** Sygnały dają 1–2% (część 3.1). Cała reszta pochodzi z dwóch rzeczy:
   1. zakupy są skupione nisko, ze średnią ceną 28,5k zamiast 50k;
-  2. lewar 6–8x na dnie.
+  2. lewar ok. 3x na dnie.
 - **To zakład na trzy rzeczy naraz:** że dno 20–25k się utrzyma, że przyjdzie szybko (3–4 miesiące) i że
   potem będzie odbicie. Każde z tych założeń ma swój koszt:
-  - przebicie do 15k to **likwidacja (−100%)**, a trzymanie traci wtedy 70% i przeżywa;
-  - czekanie na dnie kosztuje ok. 15% kapitału miesięcznie samego fundingu przy lewarze 6–8x;
+  - przebicie do 15k to **likwidacja (−100%)** przy limicie 3x (przy 2x zostaje 25 USD), a trzymanie traci wtedy
+    70% i przeżywa;
+  - czekanie na dnie kosztuje sam funding: ok. 3% kapitału miesięcznie przy 3x, ok. 15% przy 6–8x;
   - jeśli dno będzie płytsze (35k), nic złego się nie dzieje, ale też nic nie zyskujemy: wynik jak przy trzymaniu.
 - **To nie jest spot, tylko perpy z lewarem.** Porównanie ze spotem jest uczciwe co do kapitału i straty na dnie,
   ale nie co do rodzaju ryzyka: spot nie ma likwidacji ani fundingu.
@@ -216,7 +229,8 @@ Porównane sposoby dokupowania:
 **Wniosek:** budżet do dna ma sens **tylko razem z twardym stopem na dnie**, np. zamknięcie dnia poniżej 24k
 zamyka pozycję. Wtedy największa strata jest znana z góry (ok. połowy kapitału, tyle co trzymanie na dnie),
 a nie wynosi 100% przez likwidację. Z tym stopem to kontrolowany zakład z mniej więcej symetrycznym ryzykiem
-wobec trzymania i kilka razy większym zyskiem, jeśli dno się utrzyma.
+wobec trzymania i 2–3 razy większym zyskiem, jeśli dno się utrzyma. **Limit lewara przy zakupie (3x) jest
+obowiązkowy**, inaczej o wyniku decyduje jeden przypadkowy zakup tuż nad dnem.
 
 ### 3.8 Likwidacja przy 30k, dopłata 500 USD przy 35k, potem likwidacja przy 20k
 
@@ -253,17 +267,25 @@ pieniądze. Cena likwidacji = pożyczka / (BTC × (1 − 1,25%)).
 | Likw. 30k → dopłata → bot nie kupuje | 508 (1 421 / 3 703) | 273 (1 414 / 3 696) | 37, lewar 25x | likwidacja 19,1k |
 | Likw. 30k → dopłata → likw. 20k | 507 (1 431 / 3 740) | 267 (1 451 / 3 819) | likwidacja 20,0k | likwidacja 19,6k |
 | Bez dopłaty (likw. 30k) | likwidacja | likwidacja | likwidacja | likwidacja |
-| Budżet do dna 25k −50% + dopłata | 857 (1 609 / 3 489) | 497 (**6 633 / 18 905**) | likwidacja 22,8k | likwidacja 22,8k |
-| **Budżet do dna 20k −50% + dopłata** | 925 (1 238 / 2 021) | **817** (1 681 / 3 408) | 495 (**12 498 / 32 502**) | likwidacja 18,6k |
+| **Budżet do dna 20k −50%, limit 3x + dopłata** | 925 (1 238 / 2 021) | **817** (1 681 / 3 408) | **531** (3 080 / 7 328), likw. 13,9k | 93, lewar 13,7x |
+| Budżet do dna 20k −50%, limit 2x + dopłata | 925 (1 238 / 2 021) | 817 (1 681 / 3 408) | 561 (2 409 / 5 489), likw. 11,0k | 243, lewar 3,8x |
+| Budżet do dna 20k −50%, bez limitu (zawyżone) | 925 (1 238 / 2 021) | 817 (1 681 / 3 408) | 495 (12 498 / 32 502), lewar 16x | likwidacja 18,6k |
+| Budżet do dna 25k −50%, bez limitu (zawyżone) | 857 (1 609 / 3 489) | 497 (6 633 / 18 905), lewar 12x | likwidacja 22,8k | likwidacja 22,8k |
 | Hold spot (500 przy 50k + 500 przy 35k) | 729 (1 214 / 2 429) | 607 (1 214 / 2 429) | 486 (1 214 / 2 429) | 364 (1 214 / 2 429) |
 
 **Wniosek:** plan „likwidacja 30k, potem dopłata” zużywa ryzyko przy średniej cenie 40k, czyli w najgorszym miejscu,
-jeśli dno ma być przy 20–25k. Za te same pieniądze budżet do dna 20k −50%:
-- przeżywa 20k;
-- przy dnie 25k ma 817 USD zamiast 267 i likwidację daleko (1,4k);
-- jeśli dno naprawdę wypadnie przy 20k, ma 0,40 BTC zamiast 0,047.
+jeśli dno ma być przy 20–25k. Za te same pieniądze budżet do dna 20k −50% z limitem 3x:
+- przy dnie 25k ma 817 USD zamiast 267, lewar 1,06x, likwidację przy 1,4k (do 25k prawie nie używa lewara);
+- przy dnie 20k ma 0,085 BTC (3,5× więcej niż hold), 531 USD, lewar 3,2x i likwidację przy 13,9k, 30% pod dnem;
+  po powrocie do 50k: 3 080 USD wobec 1 214 przy trzymaniu;
+- przy przebiciu do 15k jeszcze żyje (93 USD, lewar 13,7x), ale tylko formalnie: potrzebny stop pod dnem.
 
-Ginie dopiero przy przebiciu 20k, więc dalej potrzebuje stopu pod założonym dnem.
+**Maksymalny lewar** w tym wariancie to 3x w chwili zakupu. Po ostatnim zakupie lewar rośnie już tylko przez spadek
+ceny: przy 15k 13,7x. Z limitem 2x: 0,062 BTC przy dnie 20k, likwidacja przy 11k, przy 15k zostaje 243 USD (3,8x).
+Bez limitu lewar dochodził do 16x przez jeden zakup 5 779 USD przy 20 053; to zawyżało poprzednie liczby.
+
+Na Hyperliquid lewar w ustawieniach konta musi być wyższy niż limit bota (np. 5x przy limicie 3x), bo od niego
+zależy depozyt przy otwieraniu. Limit 3x pilnuje bot, nie giełda.
 
 ## 4. Co wiemy, a czego nie
 

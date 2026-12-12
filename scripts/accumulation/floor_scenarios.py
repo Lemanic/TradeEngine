@@ -66,8 +66,17 @@ def to_floor(p, equity, cash, btc, floor, left, keep):
 
 
 
+def to_floor_capped(max_lev):
+    """to_floor, but never above max_lev at purchase. Without it the last buy just above the floor explodes:
+    (p - floor) is tiny there, so one signal 1% above the floor buys more than the whole start capital."""
+    def size(p, equity, cash, btc, floor, left, keep):
+        return max(0.0, min(to_floor(p, equity, cash, btc, floor, left, keep), max_lev * equity - btc * p))
+    return size
+
+
 VARIANTS = (("obecny: 20%/zakup, limit 2x", current, 0.3), ("bez lewara: 20%/zakup, limit 1x", no_leverage, 0.3),
-            ("budżet do dna: max -70% kapitału", to_floor, 0.30), ("budżet do dna: max -50% kapitału", to_floor, 0.50))
+            ("budżet do dna: max -70% kapitału", to_floor, 0.30), ("budżet do dna: max -50% kapitału", to_floor, 0.50),
+            ("budżet do dna -50%, limit 3x", to_floor_capped(3), 0.50), ("budżet do dna -50%, limit 2x", to_floor_capped(2), 0.50))
 
 
 def table(title, floor, bottom=None, wait=0):
