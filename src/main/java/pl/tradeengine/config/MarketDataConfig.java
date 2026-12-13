@@ -16,6 +16,7 @@ import pl.tradeengine.application.service.candle.CandleCollectionService;
 import pl.tradeengine.application.service.AlertDispatchService;
 import pl.tradeengine.application.service.SignalSources;
 import pl.tradeengine.application.service.accumulation.AccumulationDryRunService;
+import pl.tradeengine.application.service.accumulation.DryRunInterval;
 import pl.tradeengine.application.service.WebhookProcessingService;
 import pl.tradeengine.application.service.candle.CandleSignalService;
 import pl.tradeengine.application.service.candle.CompositeClosedCandleListener;
@@ -124,6 +125,7 @@ public class MarketDataConfig {
                                                      MarketDataProperties allProperties,
                                                      PriceAlertService priceAlertService,
                                                      AccumulationDryRunProperties accumulationDryRun,
+                                                     AccumulationDryRunH8Properties accumulationDryRunH8,
                                                      AccumulationTradeRepository accumulationTrades,
                                                      NotificationPublisher notificationPublisher) {
         MarketDataProperties.Shadow shadow = properties.getShadow();
@@ -151,8 +153,14 @@ public class MarketDataConfig {
             log.info("Momentum, cena i FVG ze swiec (HL), FVG W1 {}; webhooki /momentum /price /fvg ignorowane",
                     w1Fvg ? "wlaczone" : "wylaczone");
         }
-        if (accumulationDryRun.isEnabled()) {
-            listeners.add(accumulationDryRun(accumulationDryRun, accumulationTrades, notificationPublisher));
+        for (AbstractAccumulationDryRunProperties dryRun : List.of(accumulationDryRun, accumulationDryRunH8)) {
+            if (dryRun.isEnabled()) {
+                listeners.add(accumulationDryRun(dryRun, accumulationTrades, notificationPublisher));
+            }
+        }
+        if (accumulationDryRun.isEnabled() && accumulationDryRunH8.isEnabled()
+                && accumulationDryRun.getStateFile().equals(accumulationDryRunH8.getStateFile())) {
+            throw new IllegalStateException("dwie wersje na sucho nie mogą mieć wspólnego pliku stanu: " + accumulationDryRun.getStateFile());
         }
         if (listeners.isEmpty()) {
             log.info("Zadnych sygnalow ze swiec — tylko zbieranie i alerty cenowe");
@@ -167,7 +175,7 @@ public class MarketDataConfig {
      * Akumulacja na sucho — nie bean: drugi bean typu {@link ClosedCandleListener} rozjechałby wstrzykiwanie do
      * {@link CandleCollectionService}. Symbol musi być zbieranym rynkiem, inaczej nic by nie przyszło po cichu.
      */
-    AccumulationDryRunService accumulationDryRun(AccumulationDryRunProperties p, AccumulationTradeRepository trades,
+    AccumulationDryRunService accumulationDryRun(AbstractAccumulationDryRunProperties p, AccumulationTradeRepository trades,
                                                  NotificationPublisher publisher) {
         boolean collected = markets(properties.getMarkets()).stream().anyMatch(m -> m.symbol().code().equals(p.getSymbol()));
         if (!collected) {
@@ -180,18 +188,22 @@ public class MarketDataConfig {
                         p.getLossAtFloor(), p.getMaxLeverage(), p.getBasePositionShare(), p.getStepPct(), p.getFundingApr(), p.getFundingReserveDays(), p.getMaintenanceMargin(),
                         p.getMinOrderUsd(), p.getTopUps().stream()
                         .map(t -> new AccumulationLedger.TopUp(t.getPrice(), t.getUsd())).toList(), p.getSellMode()),
-                p.getMaxSignalDelay(), p.getLiquidationWarningPct());
-        log.info("Akumulacja na sucho wlaczona: {} · kupno {}>{}>{} −{}/−{} · sprzedaz {}>{}>{} +{}/+{} · stan w {}",
-                p.getSymbol(), p.getBuy().getContext(), p.getBuy().getWindow(), p.getBuy().getEntry(),
+                p.getMaxSignalDelay(), p.getLiquidationWarningPct(), p.getVariant());
+        // the prefix (or silence) for this run only; the publisher itself never throws
+        NotificationPublisher own = !p.isNotify() ? text -> { } : text -> publisher.send(p.getMessagePrefix() + text);
+        log.info("Akumulacja na sucho {} wlaczona: {} · kupno {}>{}>{} −{}/−{} · sprzedaz {}>{}>{} +{}/+{} · stan w {} · Telegram {}",
+                p.getVariant(), p.getSymbol(), p.getBuy().getContext(), p.getBuy().getWindow(), p.getBuy().getEntry(),
                 p.getBuy().getContextLevel(), p.getBuy().getWindowLevel(), p.getSell().getContext(), p.getSell().getWindow(),
-                p.getSell().getEntry(), p.getSell().getContextLevel(), p.getSell().getWindowLevel(), p.getStateFile());
+                p.getSell().getEntry(), p.getSell().getContextLevel(), p.getSell().getWindowLevel(), p.getStateFile(),
+                p.isNotify() ? "tak" : "nie");
         return new AccumulationDryRunService(settings, new JsonFileAccumulationLedgerStore(Path.of(p.getStateFile())),
-                trades, publisher, clock);
+                trades, own, clock);
     }
 
     /** Levels are distances from zero; in the rule both sides wait below −level (selling on mirrored data). */
-    private static AccumulationDryRunService.Side side(AccumulationDryRunProperties.Layers l) {
-        return new AccumulationDryRunService.Side(l.getContext(), l.getWindow(), l.getEntry(),
+    private static AccumulationDryRunService.Side side(AbstractAccumulationDryRunProperties.Layers l) {
+        return new AccumulationDryRunService.Side(DryRunInterval.parse(l.getContext()), DryRunInterval.parse(l.getWindow()),
+                DryRunInterval.parse(l.getEntry()),
                 new AccumulationRule.Config(-l.getContextLevel(), -l.getWindowLevel(), l.getMinStepPct(), l.getContextBarsAfterTurn()));
     }
 

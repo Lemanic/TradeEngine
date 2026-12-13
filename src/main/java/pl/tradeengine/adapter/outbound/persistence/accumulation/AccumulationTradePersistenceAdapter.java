@@ -22,6 +22,7 @@ public class AccumulationTradePersistenceAdapter implements AccumulationTradeRep
     public AccumulationTrade save(AccumulationTrade t) {
         AccumulationTradeEntity e = new AccumulationTradeEntity();
         e.setSymbol(t.symbol());
+        e.setVariant(t.variant());
         e.setSide(t.side());
         e.setSignalTime(t.signalTime().atOffset(ZoneOffset.UTC));
         e.setCycle(t.cycle());
@@ -52,7 +53,7 @@ public class AccumulationTradePersistenceAdapter implements AccumulationTradeRep
     }
 
     private static AccumulationTrade toDomain(AccumulationTradeEntity e) {
-        return new AccumulationTrade(e.getId(), e.getSymbol(), e.getSide(), e.getSignalTime().toInstant(), e.getCycle(),
+        return new AccumulationTrade(e.getId(), e.getSymbol(), e.getVariant(), e.getSide(), e.getSignalTime().toInstant(), e.getCycle(),
                 e.getNumberInCycle(), e.getPrice(), e.isExecuted(), e.getSkipReason(), e.getBtc(), e.getUsd(),
                 e.getContextWt1(), e.getWindowWt1(), e.getEntryWt1(), e.getEquityAfter(), e.getCashAfter(),
                 e.getBtcAfter(), e.getCoreBtcAfter(), e.getExposureAfter(), e.getRecordedAt().toInstant());

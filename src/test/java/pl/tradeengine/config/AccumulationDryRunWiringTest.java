@@ -5,6 +5,8 @@ import org.junit.jupiter.api.io.TempDir;
 import pl.tradeengine.FakeNotificationPublisher;
 import pl.tradeengine.application.service.accumulation.AccumulationDryRunService;
 import pl.tradeengine.domain.accumulation.AccumulationTrade;
+import pl.tradeengine.domain.model.Symbol;
+import pl.tradeengine.domain.model.Timeframe;
 import pl.tradeengine.domain.port.accumulation.AccumulationTradeRepository;
 
 import java.nio.file.Path;
@@ -67,11 +69,88 @@ class AccumulationDryRunWiringTest {
         assertThat(dryRun.getSell().getContextLevel()).isEqualTo(40);
     }
 
+    @Test
+    void theSecondDryRunTradesTheH8PairUnderItsOwnNameAndFile() {
+        AccumulationDryRunH8Properties h8 = new AccumulationDryRunH8Properties();
+
+        assertThat(h8.isEnabled()).isFalse();
+        assertThat(h8.getVariant()).isEqualTo("H8");
+        assertThat(h8.getMessagePrefix()).isEqualTo("H8 · ");
+        assertThat(h8.getStateFile()).isEqualTo("accumulation-h8-floor-budget.json")
+                .isNotEqualTo(new AccumulationDryRunProperties().getStateFile());
+        assertThat(List.of(h8.getBuy().getContext(), h8.getBuy().getWindow(), h8.getBuy().getEntry())).containsExactly("H8", "M10", "M5");
+        assertThat(List.of(h8.getSell().getContext(), h8.getSell().getWindow(), h8.getSell().getEntry())).containsExactly("H12", "M10", "M5");
+        assertThat(List.of(h8.getBuy().getContextLevel(), h8.getBuy().getWindowLevel(), h8.getSell().getContextLevel(),
+                h8.getSell().getWindowLevel())).containsExactly(50.0, 50.0, 50.0, 40.0);
+        // the same plan as the first one
+        assertThat(h8.getTargetPrice()).isEqualTo(new AccumulationDryRunProperties().getTargetPrice());
+        assertThat(h8.getBasePositionShare()).isEqualTo(new AccumulationDryRunProperties().getBasePositionShare());
+    }
+
+    @Test
+    void theSecondDryRunsMessagesCarryItsPrefixAndTheFirstOnesDoNot() {
+        MarketDataConfig config = new MarketDataConfig(properties("BTC", "BTCUSD"));
+        FakeNotificationPublisher publisher = new FakeNotificationPublisher();
+        AccumulationDryRunH8Properties h8 = new AccumulationDryRunH8Properties();
+        h8.setEnabled(true);
+        h8.setStateFile(dir.resolve("h8.json").toString());
+
+        start(config.accumulationDryRun(h8, NO_HISTORY, publisher), Timeframe.M5, Timeframe.H8, Timeframe.H12);
+        start(config.accumulationDryRun(dryRun("BTCUSD"), NO_HISTORY, publisher), Timeframe.M5, Timeframe.M15, Timeframe.H4, Timeframe.D1);
+
+        assertThat(publisher.sent()).hasSize(2);
+        assertThat(publisher.sent().get(0)).startsWith("H8 · 🧪 Akumulacja na sucho").contains("kupno H8>M10>M5, sprzedaż H12>M10>M5");
+        assertThat(publisher.sent().get(1)).startsWith("🧪 Akumulacja na sucho").contains("kupno H4>M15>M5");
+    }
+
+    @Test
+    void aSilentDryRunSendsNothing() {
+        MarketDataConfig config = new MarketDataConfig(properties("BTC", "BTCUSD"));
+        FakeNotificationPublisher publisher = new FakeNotificationPublisher();
+        AccumulationDryRunH8Properties h8 = new AccumulationDryRunH8Properties();
+        h8.setEnabled(true);
+        h8.setNotify(false);
+        h8.setStateFile(dir.resolve("h8.json").toString());
+
+        start(config.accumulationDryRun(h8, NO_HISTORY, publisher), Timeframe.M5, Timeframe.H8, Timeframe.H12);
+
+        assertThat(publisher.sent()).isEmpty();
+    }
+
+    @Test
+    void prodRunsBothDryRunsOnBtcWithTheirOwnFiles() throws Exception {
+        var sources = new org.springframework.boot.env.YamlPropertySourceLoader().load("application-prod.yml",
+                new org.springframework.core.io.ClassPathResource("application-prod.yml"));
+        var binder = new org.springframework.boot.context.properties.bind.Binder(
+                org.springframework.boot.context.properties.source.ConfigurationPropertySources.from(sources));
+        AccumulationDryRunProperties h4 = binder.bindOrCreate("accumulation.dry-run", AccumulationDryRunProperties.class);
+        AccumulationDryRunH8Properties h8 = binder.bindOrCreate("accumulation.dry-run-h8", AccumulationDryRunH8Properties.class);
+
+        assertThat(h4.isEnabled()).isTrue();
+        assertThat(h8.isEnabled()).isTrue();
+        assertThat(h4.getVariant()).isEqualTo("H4");
+        assertThat(h8.getVariant()).isEqualTo("H8");
+        assertThat(h4.getStateFile()).isEqualTo("accumulation-floor-budget.json");
+        assertThat(h8.getStateFile()).isEqualTo("accumulation-h8-floor-budget.json");
+        assertThat(h8.getSymbol()).isEqualTo(h4.getSymbol()).isEqualTo("BTCUSD");
+        assertThat(h4.getBuy().getContext()).isEqualTo("H4");
+        assertThat(h8.getBuy().getWindow()).isEqualTo("M10");
+        assertThat(h8.getMessagePrefix()).isEqualTo("H8 · ");
+        assertThat(h8.isNotify()).isTrue();
+    }
+
+    /** An empty warm-up of every collected interval: enough to go live and send the start message. */
+    private static void start(AccumulationDryRunService service, Timeframe... collected) {
+        for (Timeframe tf : collected) {
+            service.warmUp(new Symbol("BTCUSD"), tf, List.of());
+        }
+    }
+
     private AccumulationDryRunProperties dryRun(String symbol) {
         AccumulationDryRunProperties p = new AccumulationDryRunProperties();
         p.setEnabled(true);
         p.setSymbol(symbol);
-        p.setStateFile(dir.resolve("state.json").toString());
+        p.setStateFile(dir.resolve("state-" + symbol + ".json").toString());
         return p;
     }
 

@@ -388,8 +388,17 @@ CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → Accumulat
 - No fees, no slippage. The state file changed format with the floor budget, hence its new default name
   `accumulation-floor-budget.json`; a file of the old 20%/core rule stops the start (`usuń plik`).
 
+- **A second dry run, `accumulation.dry-run-h8`** (2026-12): buy H8 > M10 > M5 −50/−50, sell H12 > M10 > M5 +50/+40, the
+  same plan, its own state file (`accumulation-h8-floor-budget.json`) and history rows (`variant` = `H8`, the first run
+  writes `H4`), messages prefixed `H8 · ` (`notify: false` = table only). **M10 is built by the dry run from M5**
+  (`DryRunInterval`): Hyperliquid has no 10-minute candles and adding it to `Timeframe` would touch the collection of
+  all 43 markets. A bucket with a missing M5 is dropped, not emitted short. Both runs are built in `MarketDataConfig`
+  from `AbstractAccumulationDryRunProperties`; two runs on one state file stop the start.
+  `AccumulationDryRunH8ServiceTest` pins that its live signals equal the backtest with M10 grouped by hand.
+
 Prod runs `ddl-auto: validate` and the entity is scanned whether the flag is on or off, so run
-`sql/accumulation_dry_run_trade_schema.sql` **before** deploying the jar.
+`sql/accumulation_dry_run_trade_schema.sql` **before** deploying the jar — and, on a table created before the second
+run, `sql/accumulation_dry_run_trade_variant.sql` (adds `variant`, default `H4`; safe to run twice).
 
 ## Portfolio module
 

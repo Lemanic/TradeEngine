@@ -24,8 +24,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
-import java.util.EnumMap;
-import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,8 +51,12 @@ import java.util.Set;
  *     cycle. The same staleness rule applies; the warm-up announces nothing, the start message says whether a cycle
  *     is running.</li>
  *     <li>The account survives restarts through {@link AccumulationLedgerStore}; the rules' state comes back from the
- *     candles. Every signal acted on — executed or skipped — is kept as history in {@link AccumulationTradeRepository};
- *     a failed write is logged and never stops the run.</li>
+ *     candles. Every signal acted on — executed or skipped — is kept as history in {@link AccumulationTradeRepository}
+ *     under the run's {@code variant}; a failed write is logged and never stops the run.</li>
+ *     <li><b>Intervals the collection does not deliver</b> (e.g. M10, see {@link DryRunInterval}) are built here from the
+ *     M5 candles: a bucket is emitted when its last M5 closes, right after that M5 — so at one instant the order stays
+ *     entry, window, context. A bucket with a missing M5 (a start mid-bucket, a gap) is dropped, not emitted short.
+ *     Several dry runs can listen side by side, each with its own variant, account and state file.</li>
  * </ul>
  * Not thread-safe: called by the candle collection thread only.
  */
@@ -62,11 +66,27 @@ public class AccumulationDryRunService implements ClosedCandleListener {
     private static final int JOURNAL_SIZE = 500;
 
     /** One side of the rule; for selling the {@code config} is in mirrored terms (levels negative). */
-    public record Side(Timeframe context, Timeframe window, Timeframe entry, AccumulationRule.Config config) {}
+    public record Side(DryRunInterval context, DryRunInterval window, DryRunInterval entry, AccumulationRule.Config config) {
 
-    /** {@code liquidationWarningPct}: a warning once the price is less than this % above the liquidation price. */
+        public Side(Timeframe context, Timeframe window, Timeframe entry, AccumulationRule.Config config) {
+            this(DryRunInterval.of(context), DryRunInterval.of(window), DryRunInterval.of(entry), config);
+        }
+    }
+
+    /**
+     * {@code liquidationWarningPct}: a warning once the price is less than this % above the liquidation price.
+     * {@code variant} names the run in its history rows (e.g. {@code H4}, {@code H8}).
+     */
     public record Settings(Symbol symbol, Side buy, Side sell, AccumulationLedger.Settings ledger, Duration maxSignalDelay,
-                           double liquidationWarningPct) {}
+                           double liquidationWarningPct, String variant) {
+
+        public Settings(Symbol symbol, Side buy, Side sell, AccumulationLedger.Settings ledger, Duration maxSignalDelay,
+                        double liquidationWarningPct) {
+            this(symbol, buy, sell, ledger, maxSignalDelay, liquidationWarningPct, "H4");
+        }
+    }
+
+    private static final DryRunInterval M5 = DryRunInterval.of(Timeframe.M5);
 
     /** A signal and what the ledger did with it. {@code price} is real for both sides. */
     public record Action(boolean buy, Instant time, double price, AccumulationRule.Signal signal, AccumulationLedger.Fill fill) {}
@@ -82,12 +102,13 @@ public class AccumulationDryRunService implements ClosedCandleListener {
     private final AccumulationTradeRepository trades;
     private final NotificationPublisher publisher;
     private final Clock clock;
-    private final Set<Timeframe> needed;
+    private final Set<DryRunInterval> needed;
+    private final List<Bucket> derived = new ArrayList<>();
     private final AccumulationRule buyRule;
     private final AccumulationRule sellRule;
-    private final Map<Timeframe, WaveTrendIndicator> waveTrends = new EnumMap<>(Timeframe.class);
-    private final Map<Timeframe, Instant> lastOpen = new EnumMap<>(Timeframe.class);
-    private final Map<Timeframe, List<TimedBar>> warmUpBars = new EnumMap<>(Timeframe.class);
+    private final Map<DryRunInterval, WaveTrendIndicator> waveTrends = new HashMap<>();
+    private final Map<DryRunInterval, Instant> lastOpen = new HashMap<>();
+    private final Map<DryRunInterval, List<TimedBar>> warmUpBars = new HashMap<>();
     private final Deque<Action> journal = new ArrayDeque<>();
     private final Deque<Zone> zones = new ArrayDeque<>();
     private AccumulationLedger ledger;
@@ -102,27 +123,49 @@ public class AccumulationDryRunService implements ClosedCandleListener {
         this.trades = trades;
         this.publisher = publisher;
         this.clock = clock;
-        this.needed = EnumSet.of(settings.buy().context(), settings.buy().window(), settings.buy().entry(),
-                settings.sell().context(), settings.sell().window(), settings.sell().entry());
+        this.needed = new LinkedHashSet<>(List.of(settings.buy().context(), settings.buy().window(), settings.buy().entry(),
+                settings.sell().context(), settings.sell().window(), settings.sell().entry()));
         this.buyRule = new AccumulationRule(settings.buy().config());
         this.sellRule = new AccumulationRule(settings.sell().config());
-        needed.forEach(tf -> waveTrends.put(tf, new WaveTrendIndicator(9, 12, 3)));
+        needed.forEach(i -> waveTrends.put(i, new WaveTrendIndicator(9, 12, 3)));
+        for (DryRunInterval i : needed) {
+            if (i.derived()) {
+                long m5 = M5.duration().toMillis();
+                if (i.duration().toMillis() % m5 != 0 || i.duration().toMillis() <= m5) {
+                    throw new IllegalArgumentException(i + " cannot be built from M5 candles");
+                }
+                derived.add(new Bucket(i));
+            }
+        }
     }
 
     @Override
     public void warmUp(Symbol symbol, Timeframe timeframe, List<Candle> history) {
-        if (live || !settings.symbol().equals(symbol) || !needed.contains(timeframe)) {
+        if (live || !settings.symbol().equals(symbol)) {
             return;
         }
-        List<TimedBar> bars = new ArrayList<>();
-        for (Candle c : history) {
-            AccumulationRule.Bar bar = advance(c);
-            if (bar != null) {
-                bars.add(new TimedBar(timeframe, bar));
+        DryRunInterval interval = DryRunInterval.of(timeframe);
+        if (needed.contains(interval)) {
+            List<TimedBar> bars = new ArrayList<>();
+            for (Candle c : history) {
+                AccumulationRule.Bar bar = advance(interval, c.openTime(), c.closeTime(), c.high(), c.low(), c.close());
+                if (bar != null) {
+                    bars.add(new TimedBar(interval, bar));
+                }
+            }
+            warmUpBars.put(interval, bars);
+        }
+        if (timeframe == Timeframe.M5) {
+            for (Bucket b : derived) {
+                List<TimedBar> bars = new ArrayList<>();
+                for (Candle c : history) {
+                    b.add(c).map(k -> advance(b.interval, k.open, k.close, k.high, k.low, k.closePrice))
+                            .ifPresent(bar -> bars.add(new TimedBar(b.interval, bar)));
+                }
+                warmUpBars.put(b.interval, bars);
             }
         }
-        warmUpBars.put(timeframe, bars);
-        if (warmUpBars.keySet().containsAll(needed)) {
+        if (!warmUpBars.isEmpty() && warmUpBars.keySet().containsAll(needed)) {
             replay();
             goLive("po rozgrzewce");
         }
@@ -130,61 +173,72 @@ public class AccumulationDryRunService implements ClosedCandleListener {
 
     @Override
     public void onClosed(Candle candle) {
-        if (!settings.symbol().equals(candle.symbol()) || !needed.contains(candle.timeframe())) {
+        if (!settings.symbol().equals(candle.symbol())) {
             return;
         }
+        DryRunInterval interval = DryRunInterval.of(candle.timeframe());
+        if (needed.contains(interval)) {
+            process(interval, candle.openTime(), candle.closeTime(), candle.high(), candle.low(), candle.close());
+        }
+        if (candle.timeframe() == Timeframe.M5) {
+            for (Bucket b : derived) {
+                b.add(candle).ifPresent(k -> process(b.interval, k.open, k.close, k.high, k.low, k.closePrice));
+            }
+        }
+    }
+
+    private void process(DryRunInterval tf, Instant open, Instant close, BigDecimal high, BigDecimal low, BigDecimal closePrice) {
         if (!live) {
             // No (complete) warm-up came — start anyway, the indicators warm up on the fly.
-            log.warn("Akumulacja na sucho: brak pełnej rozgrzewki ({} z {} interwałów), start na zimno",
-                    warmUpBars.size(), needed.size());
+            log.warn("Akumulacja na sucho {}: brak pełnej rozgrzewki ({} z {} interwałów), start na zimno",
+                    settings.variant(), warmUpBars.size(), needed.size());
             replay();
             goLive("bez pełnej rozgrzewki");
         }
-        AccumulationRule.Bar bar = advance(candle);
+        AccumulationRule.Bar bar = advance(tf, open, close, high, low, closePrice);
         if (bar == null) {
             return;
         }
-        Timeframe tf = candle.timeframe();
-        if (tf == settings.buy().entry()) {
+        if (tf.equals(settings.buy().entry())) {
             lastPrice = bar.close();
-            account(candle, bar);
+            account(close, bar);
         }
-        Optional<AccumulationRule.Signal> sale = tf == settings.sell().entry() ? sellRule.onEntry(bar.mirrored()) : Optional.empty();
-        Optional<AccumulationRule.Signal> purchase = tf == settings.buy().entry() ? buyRule.onEntry(bar) : Optional.empty();
-        if (tf == settings.buy().window()) {
+        Optional<AccumulationRule.Signal> sale = tf.equals(settings.sell().entry()) ? sellRule.onEntry(bar.mirrored()) : Optional.empty();
+        Optional<AccumulationRule.Signal> purchase = tf.equals(settings.buy().entry()) ? buyRule.onEntry(bar) : Optional.empty();
+        if (tf.equals(settings.buy().window())) {
             buyRule.onWindow(bar);
         }
-        if (tf == settings.sell().window()) {
+        if (tf.equals(settings.sell().window())) {
             sellRule.onWindow(bar.mirrored());
         }
         List<Zone> changed = new ArrayList<>();
-        if (tf == settings.buy().context()) {
+        if (tf.equals(settings.buy().context())) {
             Marks before = Marks.of(buyRule);
             buyRule.onContext(bar);
             changed.addAll(zoneChanges(true, buyRule, before, bar));
         }
-        if (tf == settings.sell().context()) {
+        if (tf.equals(settings.sell().context())) {
             Marks before = Marks.of(sellRule);
             sellRule.onContext(bar.mirrored());
             changed.addAll(zoneChanges(false, sellRule, before, bar));
         }
         // At the same instant the sale goes first: its dollars are then there for the buy. Zones after both — a buy at
         // the candle that closes a cycle still belongs to that cycle.
-        sale.ifPresent(s -> act(false, s, candle));
-        purchase.ifPresent(s -> act(true, s, candle));
-        changed.forEach(z -> announce(z, candle));
+        sale.ifPresent(s -> act(false, s, close));
+        purchase.ifPresent(s -> act(true, s, close));
+        changed.forEach(z -> announce(z, close));
     }
 
     /**
      * What happens to the account on every closed entry candle, before any signal of it: funding for the candle,
      * liquidation at its low, planned top-ups at its close, a warning when liquidation gets close.
      */
-    private void account(Candle candle, AccumulationRule.Bar bar) {
+    private void account(Instant closeTime, AccumulationRule.Bar bar) {
         if (ledger.state().liquidated()) {
             return;
         }
-        boolean changed = ledger.accrueFunding(bar.close(), settings.buy().entry().getDuration()) > 0;
-        Optional<AccumulationLedger.Snapshot> liquidated = ledger.liquidateIfBelow(bar.low(), candle.closeTime());
+        boolean changed = ledger.accrueFunding(bar.close(), settings.buy().entry().duration()) > 0;
+        Optional<AccumulationLedger.Snapshot> liquidated = ledger.liquidateIfBelow(bar.low(), closeTime);
         if (liquidated.isPresent()) {
             store.save(ledger.state());
             publisher.send(DryRunMessages.liquidated(settings, liquidated.get(), ledger.state()));
@@ -223,15 +277,15 @@ public class AccumulationDryRunService implements ClosedCandleListener {
 
     /** {@code (high + low + close) / 3} at 16 significant digits — not {@code PriceCandleUtils.hlc3}, which rounds. */
     public static BigDecimal hlc3(Candle c) {
-        return c.high().add(c.low()).add(c.close()).divide(BigDecimal.valueOf(3), MathContext.DECIMAL64);
+        return hlc3(c.high(), c.low(), c.close());
     }
 
-    private void act(boolean buy, AccumulationRule.Signal signal, Candle candle) {
-        Duration late = Duration.between(candle.closeTime(), clock.instant());
+    private void act(boolean buy, AccumulationRule.Signal signal, Instant closeTime) {
+        Duration late = Duration.between(closeTime, clock.instant());
         double price = buy ? signal.price() : 1 / signal.price();
         if (late.compareTo(settings.maxSignalDelay()) > 0) {
-            log.info("Akumulacja na sucho: {} {} z {} pominięta — świeca zamknięta {} temu", buy ? "zakup" : "sprzedaż",
-                    price, signal.time(), late);
+            log.info("Akumulacja na sucho {}: {} {} z {} pominięta — świeca zamknięta {} temu", settings.variant(),
+                    buy ? "zakup" : "sprzedaż", price, signal.time(), late);
             return;
         }
         AccumulationLedger.Fill fill = buy ? ledger.buy(price, signal.time()) : ledger.sell(price, signal.time());
@@ -257,10 +311,10 @@ public class AccumulationDryRunService implements ClosedCandleListener {
         return changed;
     }
 
-    private void announce(Zone zone, Candle candle) {
-        Duration late = Duration.between(candle.closeTime(), clock.instant());
+    private void announce(Zone zone, Instant closeTime) {
+        Duration late = Duration.between(closeTime, clock.instant());
         if (late.compareTo(settings.maxSignalDelay()) > 0) {
-            log.info("Akumulacja na sucho: {} strefy {} (cykl {}) z {} bez wiadomości — świeca zamknięta {} temu",
+            log.info("Akumulacja na sucho {}: {} strefy {} (cykl {}) z {} bez wiadomości — świeca zamknięta {} temu", settings.variant(),
                     zone.opened() ? "otwarcie" : "zamknięcie", zone.buy() ? "zakupu" : "sprzedaży", zone.cycle().number(),
                     zone.time(), late);
             return;
@@ -276,7 +330,7 @@ public class AccumulationDryRunService implements ClosedCandleListener {
         AccumulationLedger.Fill f = a.fill();
         AccumulationLedger.Snapshot after = f.after();
         double sign = a.buy() ? 1 : -1;   // a sale's wt1 comes from the mirrored rule
-        AccumulationTrade trade = new AccumulationTrade(null, settings.symbol().code(),
+        AccumulationTrade trade = new AccumulationTrade(null, settings.symbol().code(), settings.variant(),
                 a.buy() ? AccumulationTrade.Side.BUY : AccumulationTrade.Side.SELL, a.time(), a.signal().cycle(),
                 a.signal().number(), money(a.price()), f.done(), f.done() ? null : f.reason(), money(f.btc()), money(f.usd()),
                 sign * a.signal().contextWt1(), sign * a.signal().windowWt1(), sign * a.signal().entryWt1(),
@@ -297,27 +351,27 @@ public class AccumulationDryRunService implements ClosedCandleListener {
         List<TimedBar> all = new ArrayList<>();
         warmUpBars.values().forEach(all::addAll);
         all.sort(Comparator.comparing((TimedBar t) -> t.bar().closeTime())
-                .thenComparing(t -> t.timeframe().getDuration()));
+                .thenComparing(t -> t.interval().duration()));
         for (TimedBar t : all) {
             AccumulationRule.Bar bar = t.bar();
-            Timeframe tf = t.timeframe();
-            if (tf == settings.sell().entry()) {
+            DryRunInterval tf = t.interval();
+            if (tf.equals(settings.sell().entry())) {
                 sellRule.onEntry(bar.mirrored());
             }
-            if (tf == settings.buy().entry()) {
+            if (tf.equals(settings.buy().entry())) {
                 buyRule.onEntry(bar);
                 lastPrice = bar.close();
             }
-            if (tf == settings.buy().window()) {
+            if (tf.equals(settings.buy().window())) {
                 buyRule.onWindow(bar);
             }
-            if (tf == settings.sell().window()) {
+            if (tf.equals(settings.sell().window())) {
                 sellRule.onWindow(bar.mirrored());
             }
-            if (tf == settings.buy().context()) {
+            if (tf.equals(settings.buy().context())) {
                 buyRule.onContext(bar);
             }
-            if (tf == settings.sell().context()) {
+            if (tf.equals(settings.sell().context())) {
                 sellRule.onContext(bar.mirrored());
             }
         }
@@ -338,19 +392,70 @@ public class AccumulationDryRunService implements ClosedCandleListener {
         publisher.send(DryRunMessages.started(settings, ledger, lastPrice, fresh, how, buyRule.current(), sellRule.current()));
     }
 
-    /** WaveTrend on a closed candle; {@code null} for a candle not later than the last one of its timeframe. */
-    private AccumulationRule.Bar advance(Candle c) {
-        Instant previous = lastOpen.get(c.timeframe());
-        if (previous != null && !c.openTime().isAfter(previous)) {
+    /** WaveTrend on a closed candle; {@code null} for a candle not later than the last one of its interval. */
+    private AccumulationRule.Bar advance(DryRunInterval interval, Instant open, Instant close, BigDecimal high, BigDecimal low,
+                                         BigDecimal closePrice) {
+        Instant previous = lastOpen.get(interval);
+        if (previous != null && !open.isAfter(previous)) {
             return null;
         }
-        lastOpen.put(c.timeframe(), c.openTime());
-        WaveTrendIndicator.WaveTrendResult w = waveTrends.get(c.timeframe()).next(hlc3(c));
-        return new AccumulationRule.Bar(c.openTime(), c.closeTime(), c.high().doubleValue(), c.low().doubleValue(),
-                c.close().doubleValue(), w.wt1(), w.wt2(), w.crossUp(), w.crossDown());
+        lastOpen.put(interval, open);
+        WaveTrendIndicator.WaveTrendResult w = waveTrends.get(interval).next(hlc3(high, low, closePrice));
+        return new AccumulationRule.Bar(open, close, high.doubleValue(), low.doubleValue(), closePrice.doubleValue(),
+                w.wt1(), w.wt2(), w.crossUp(), w.crossDown());
     }
 
-    private record TimedBar(Timeframe timeframe, AccumulationRule.Bar bar) {}
+    private static BigDecimal hlc3(BigDecimal high, BigDecimal low, BigDecimal close) {
+        return high.add(low).add(close).divide(BigDecimal.valueOf(3), MathContext.DECIMAL64);
+    }
+
+    private record TimedBar(DryRunInterval interval, AccumulationRule.Bar bar) {}
+
+    /** A candle of a derived interval. */
+    private record Built(Instant open, Instant close, BigDecimal high, BigDecimal low, BigDecimal closePrice) {}
+
+    /** Builds one derived interval from consecutive M5 candles; emits only complete buckets. */
+    private static final class Bucket {
+        final DryRunInterval interval;
+        private Instant start;
+        private Instant end;
+        private Instant expectedNext;
+        private BigDecimal high;
+        private BigDecimal low;
+        private BigDecimal close;
+        private boolean complete;
+
+        Bucket(DryRunInterval interval) {
+            this.interval = interval;
+        }
+
+        Optional<Built> add(Candle m5) {
+            if (expectedNext != null && m5.openTime().isBefore(expectedNext)) {
+                return Optional.empty();   // already seen
+            }
+            long size = interval.duration().toMillis();
+            Instant bucketStart = Instant.ofEpochMilli(Math.floorDiv(m5.openTime().toEpochMilli(), size) * size);
+            if (start == null || !bucketStart.equals(start)) {
+                start = bucketStart;
+                end = bucketStart.plus(interval.duration());
+                complete = m5.openTime().equals(bucketStart);
+                high = m5.high();
+                low = m5.low();
+            } else {
+                complete &= m5.openTime().equals(expectedNext);
+                high = high.max(m5.high());
+                low = low.min(m5.low());
+            }
+            close = m5.close();
+            expectedNext = m5.closeTime();
+            if (!m5.closeTime().equals(end)) {
+                return Optional.empty();
+            }
+            Built built = complete ? new Built(start, end, high, low, close) : null;
+            start = null;
+            return Optional.ofNullable(built);
+        }
+    }
 
     /** Numbers of the running and the last finished cycle, 0 for none. */
     private record Marks(int running, int finished) {

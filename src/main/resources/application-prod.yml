@@ -303,3 +303,12 @@ accumulation:
       - price: 35000
         usd: 500
     sell-mode: REPAY_LOAN
+  # Druga wersja na sucho (2026-12): najlepsza para z siatek, kupno H8>M10>M5 −50/−50, sprzedaż H12>M10>M5 +50/+40
+  # (docs/momentum-accumulation-research.md 3.15–3.16), ten sam plan, własne konto i plik stanu. M10 składa sama z M5.
+  # Wiadomości z przedrostkiem „H8 · ”, historia z variant = H8 — sql/accumulation_dry_run_trade_variant.sql PRZED jarką.
+  # notify: false = bez Telegrama, tylko tabela.
+  dry-run-h8:
+    enabled: true
+    symbol: BTCUSD
+    state-file: accumulation-h8-floor-budget.json
+    notify: true
