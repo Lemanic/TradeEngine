@@ -1033,6 +1033,31 @@ rozkłada 1000 USD do 100 (średnio ~134,5), strefa 125 wydaje wszystko do 125 (
 okien. Uwaga: w spocie nie ma pożyczki, więc sprzedaż „spłaca pożyczkę” nic nie robi — plan to sama akumulacja; żeby
 sprzedaże D2 coś dawały, trzeba innego trybu sprzedaży (np. 50% raz na falę, 3.20).
 
+### 3.29 HODL + nakładka z lewarem (2026-12-13)
+
+`OverlayBacktest` (`-Dexec.args=tp` dla wariantów z TP), `output/overlay*.txt`. Cały kapitał (1000 USD) kupiony w dniu
+startu i nigdy niesprzedany — rdzeń = HODL; na każdym sygnale zakupu dokładka pożyczką (paczka 10% / 25% kapitału) do
+limitu 1,25x / 1,5x / 2x; spłata pożyczki na alercie sprzedaży (to, co dokładki kupiły taniej, zostaje jako dodatkowe
+sztuki), opcjonalnie SL 20% i TP +5 / +10 / +20% od średniej ceny dokładek. Finansowanie 10,95% rocznie od pożyczki,
+likwidacja przy depozycie podtrzymania (BTC 1,25%, TAO 10%). Przejście godzina po godzinie; SL i TP tylko na godzinach
+po ostatnim zakupie (pierwsza wersja liczyła na D1 i zawyżała TP na TAO — odrzucona). BTC: Binance, 29 okien
+18-miesięcznych, obie pary; TAO: 26 okien 12-miesięcznych, para z 3.27. Kapitał / HODL = sztuki / HODL.
+
+| Rynek | Najlepsze bez TP | Najlepsze z TP | Lewar 2x bez SL |
+| --- | --- | --- | --- |
+| BTC, para H4 | 1,25x, paczka 25%, SL 20%: **1,015** (16/29) | 1,25x, SL 20%, TP +20%: **1,017** (17/29) | 0,66–0,72, 6–14 likwidacji |
+| BTC, para H8 | 1,5x, paczka 25%: **1,017** (17/29) | 1,25x, SL 20%, TP +20%: **1,013** (19/29) | 0,80–0,92, do 6 likwidacji |
+| TAO | 1,25x, paczka 10%: 0,873 (1/26) — **każdy wariant bez TP przegrywa** | 1,25x, TP +5…+10%: **1,06** (15/26); 1,5x, TP +10%: **1,18** (14/26), ale do likwidacji 9%, najgorsze okno 0,63 | 0,00–0,03, 25–26 likwidacji |
+
+**Wnioski:**
+- **BTC: nakładka nie pokonuje HODL w sposób, który odróżnia się od szumu** — najlepsze warianty 1,01–1,02, mediany ~1,02–1,05,
+  najgorsze okna 0,7–0,8. Zysk z tańszych dokładek zjada finansowanie i dokupowanie w spadkach, które trwają dalej.
+- **TAO: dokładka trzymana do alertu D2 przegrywa** (pożyczka wisi przez długie spadki), **ale szybki TP (+5…+10%) zarabia**:
+  TAO odbija po dołkach, więc dokładka „kupuje dołek, oddaje odbicie” i zostawia sztuki. 1,25x: +6% wobec HODL bez likwidacji
+  (najbliżej 44%); 1,5x: +14…+18%, ale z ryzykiem (do likwidacji 9%). SL 20% na TAO szkodzi (wybija przed odbiciem).
+- Ostrożnie: TAO to 3 lata danych i nakładające się okna, a TP wybrany na tych samych danych — do sprawdzenia na żywo
+  (wersja na sucho) przed pieniędzmi. 2x bez SL odpada na obu rynkach.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1174,6 +1199,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| HODL + nakładka (3.29) | `… -Dexec.mainClass=pl.tradeengine.backtest.OverlayBacktest` (oraz `-Dexec.args=tp`) |
 | TAO: plan pieniężny (3.28) | `… -Dexec.mainClass=pl.tradeengine.backtest.TaoPlanBacktest` |
 | TAO: siatka i wysokości chmur (3.27) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest -Dexec.args="tao"` (oraz `tao sell`, `tao wide …`) |
 | Szybkość spadku (3.26) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationCrashSpeedBacktest` |
