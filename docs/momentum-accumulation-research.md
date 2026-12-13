@@ -958,6 +958,31 @@ Pine: `output/btc_accumulation_h4_divergence.pine` (`AccumulationDivergencePineE
 na sucho, pomarańczowy romb „×2” nad świecą przy podwojonych zakupach (2. dołek < −60, 12 świec), fioletowe „D” przy
 każdej dywergencji byczej H4 (CRYPTO:BTCUSD od 2022-04: 271 zakupów, 21 podwojonych, 61 dywergencji).
 
+### 3.26 Szybki czy wolny spadek: jak akumuluje plan ze strefą (2026-12-13)
+
+Plan zakłada spadek ~50k → dno 20–25k w 3–4 miesiące. Paczki zależą jednak od poziomów ceny, nie od czasu — krótszy
+spadek zmienia tylko liczbę sygnałów po drodze. Sprawdzone na prawdziwych spadkach BTC 2018–2026 (Binance), każdy od
+szczytu z poziomami względem niego (strefa −40%, przetrwanie −60%, +500 przy −30%, baza 30%, 2x), obie strategie
+(`AccumulationCrashSpeedBacktest`, `output/btc_accumulation_crash_speed.txt`). Średnia = cena zakupów (bez sprzedaży).
+
+| Spadek | Dni, głębokość | Zakupy H4 / H8 | Śr. zakupu vs szczyt (H4 / H8) | Lewar na dnie | Kapitał / hold 90 dni po dnie (H4 / H8) |
+| --- | --- | --- | --- | --- | --- |
+| II–III 2020 (covid) | 27, −54% | 12 / 9 | −34% / −34% | 2,6x | 1,26 / 1,19 |
+| XI–XII 2018 | 38, −51% | 11 / 14 | −33% / −33% | 2,4x | 1,23 / 1,22 |
+| XI 2022 (FTX) | 16, −26% | 8 / 8 | −15% / −18% | 0,8x | 1,11 / 1,13 |
+| XI 2021–I 2022 | 75, −48% | 13 / 15 | −32% / −30% | 2,0x | 1,14 / 1,10 |
+| I–IV 2025 | 77, −28% | 11 / 11 | −16% / −19% | 1,0x | 1,14 / 1,17 |
+| IV–VI 2022 (Luna) | 81, −60% | 15 / 23 | −32% / −34% | **3,4x** | **0,83 / 0,93** |
+| IV–VII 2021 | 98, −53% | 11 / 22 | −33% / −36% | 2,6x | 1,31 / 1,17 |
+| III–VIII 2024 | 145, −26% | 11 / 12 | −23% / −24% | 0,7x | 0,99 / 0,99 |
+| X 2025–XI 2026 | 267, −53% | 17 / 24 | −38% / −41% | 2,5x / 2,1x | 1,02 / 1,10 |
+
+**Wnioski:** szybkość spadku nie szkodzi — w spadkach 1-miesięcznych przychodzi tyle samo sygnałów (9–14), plan
+wydaje cały budżet (do limitu 2x) i średnia wychodzi ~−33% od szczytu, tak jak w spadkach 3-miesięcznych; 90 dni po
+dnie to 1,2–1,3 holdu. O wyniku decyduje **głębokość**: gdy dno sięga przetrwania (Luna −60%), lewar na dnie rośnie
+do 3,4x (limit 2x działa tylko przy zakupie) i plan przegrywa z holdem. Płytkie spadki (−26…−28%) kończą się bez
+pożyczki, z wynikiem 1,0–1,15. H4 i H8 wypadają podobnie; H8 robi więcej zakupów i lepiej zniósł 2022 i 2025–26.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1099,6 +1124,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Szybkość spadku (3.26) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationCrashSpeedBacktest` |
 | Zakup ×2 po dywergencji H4 (3.25) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDivergenceBacktest`, Pine: `AccumulationDivergencePineExport` |
 | Siatka z kontekstem H1 (3.24) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationH1BiasGridBacktest` |
 | Alerty na interwałach masterminda (3.23) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMastermindTimeframesBacktest` |
