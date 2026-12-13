@@ -1007,6 +1007,32 @@ Wybór: **zakup H8>M10>M5 −60/−50, sprzedaż D2>M10>M5 +30/+40** (środek p�
 `output/tao_alt_buy_h12_m10_m5_60_50_sell_d1_m10_m5_40_40.pine`, para z BTC dla porównania
 `output/tao_btc_dry_run_pair_buy_h4_m15_m5_sell_d1_m15_m5.pine` (`AccumulationPairPineExport`).
 
+### 3.28 Plan pieniężny dla TAO: 1000 USD przy 150, strefa do 125 / 100, przetrwanie 100 / 70 (2026-12-13)
+
+`TaoPlanBacktest`, `output/tao_plan.txt`. Budżet do dna, baza 30%, bez dopłat; para z 3.27 (zakup H8>M10>M5 −60/−50,
+sprzedaż D2>M10>M5 +30/+40). **TAO na Hyperliquid ma maks. 5x, więc depozyt podtrzymania to 10%** (BTC 40x, 1,25%) —
+likwidacja przychodzi dużo bliżej. Historia: okna 12-miesięczne co miesiąc XI 2023 – XII 2025 (26), poziomy względem
+ceny startu okna; w 17–25 z 26 okien cena schodziła poniżej przetrwania (TAO spadało w roku o 40–77%).
+
+| Plan | Kapitał / hold średnio (mediana) | Lepszy od holdu | Likwidacje | Najgorsze okno |
+| --- | --- | --- | --- | --- |
+| 2x: strefa 125, przetrwanie 100 | 0,35 (0,00) | 5 / 26 | **19** | 0 |
+| 2x: strefa 125, przetrwanie 70 | 0,72 (0,81) | 8 / 26 | 8 | 0 |
+| 2x: strefa 100, przetrwanie 70 | 0,79 (0,84) | 9 / 26 | 10 | 0 |
+| 2x: strefa = przetrwanie 100 | 0,50 (0,00) | 6 / 26 | 16 | 0 |
+| spot: strefa 125, przetrwanie 70 | 0,98 (0,98) | 10 / 26 | 0 | 0,25 |
+| **spot: strefa 100, przetrwanie 70** | **1,02 (1,02)** | **18 / 26** | 0 | 0,24 |
+| spot: strefa = przetrwanie 100 | 0,99 (0,98) | 10 / 26 | 0 | 0,25 |
+
+Drabinka (prosty spadek od 150): 2x ze strefą do 125 i przetrwaniem 100 jest zlikwidowane przy ~72 (−52%), ze
+strefą 100 / przetrwaniem 70 przy ~51 (−66%); TAO historycznie spadało głębiej. Spot nie ma likwidacji: strefa 100
+rozkłada 1000 USD do 100 (średnio ~134,5), strefa 125 wydaje wszystko do 125 (średnio ~141).
+
+**Wnioski:** dla TAO **lewar 2x odpada** — przy 10% depozytu podtrzymania i rocznych spadkach 40–77% likwiduje w
+8–19 z 26 okien. **Spot ze strefą do 100** (przetrwanie 70 wpływa tylko na tempo) bije hold średnio o 2% i w 18 z 26
+okien. Uwaga: w spocie nie ma pożyczki, więc sprzedaż „spłaca pożyczkę” nic nie robi — plan to sama akumulacja; żeby
+sprzedaże D2 coś dawały, trzeba innego trybu sprzedaży (np. 50% raz na falę, 3.20).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1148,6 +1174,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| TAO: plan pieniężny (3.28) | `… -Dexec.mainClass=pl.tradeengine.backtest.TaoPlanBacktest` |
 | TAO: siatka i wysokości chmur (3.27) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest -Dexec.args="tao"` (oraz `tao sell`, `tao wide …`) |
 | Szybkość spadku (3.26) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationCrashSpeedBacktest` |
 | Zakup ×2 po dywergencji H4 (3.25) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDivergenceBacktest`, Pine: `AccumulationDivergencePineExport` |
