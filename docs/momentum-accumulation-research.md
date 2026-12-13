@@ -983,6 +983,30 @@ dnie to 1,2–1,3 holdu. O wyniku decyduje **głębokość**: gdy dno sięga prz
 do 3,4x (limit 2x działa tylko przy zakupie) i plan przegrywa z holdem. Płytkie spadki (−26…−28%) kończą się bez
 pożyczki, z wynikiem 1,0–1,15. H4 i H8 wypadają podobnie; H8 robi więcej zakupów i lepiej zniósł 2022 i 2025–26.
 
+### 3.27 TAO: siatka interwałów i wysokości chmur (2026-12-13)
+
+Dane: CRYPTO:TAOBUSD M5 z TradingView (eksporty użytkownika, sklejone do `data/tao_m5.csv`, git-ignored), ciągłe od
+2023-09-04 (wcześniej dziury), wrzesień–październik 2023 na rozgrzewkę. Wyniki od 2023-11: całość XI 2023 – XI 2026,
+wybór XI 2023 – IV 2025, sprawdzenie V 2025 – XI 2026. Ta sama miara co dla BTC (nad medianą 1000 losowych zestawów).
+`AccumulationTimeframeGridBacktest` z `-Dexec.args="tao"` / `"tao sell"`, szerokie progi `"tao wide <trójki>"`;
+`output/tao_accumulation_timeframes*.txt|csv`.
+
+- **Zakup: kontekst H8 / H12**, np. H12>M10>M5, H8>M20>M10, H12>M15>M5, H8>M15>M5 (średnio 9 progów +7,5…+7,8 pp,
+  wszystkie 9/9 na plusie w obu okresach). H8>M10>M5 +7,46; para z BTC H4>M15>M5 +6,30 (36. miejsce).
+- **Wysokość chmury przy zakupie: kontekst −60 to płaskowyż** we wszystkich trójkach H8/H12 (okno −30…−60 prawie bez
+  różnicy); −70 słabiej, −80 źle. Dla kontekstu H4 optimum przesuwa się na −70. Najlepiej na sprawdzeniu:
+  H8>M10>M5 −60 (+6,5…+6,7 pp) i H8>M20>M10 −60 (+6,6…+7,2).
+- **Sprzedaż: kontekst D1 / D2** (średnio +13,0…+13,5 pp, 9/9). Wysokość: **D2 najlepiej nisko, +20…+40**
+  (D2>M10>M5 +16…+17 pp, sprawdzenie +14…+15); **D1 przy +40…+50** (+13,8…+14,5, sprawdzenie +10…+12). Sprzedaż z BTC
+  D1>M15>M5 +40/+40: +14,0, sprawdzenie +11,1.
+- **Przewagi 2–3× większe niż na BTC** — TAO jest dużo zmienniejsze, więc moment ma większą wagę. Pieniądze (plan ze
+  strefą z poziomami dla TAO) — jeszcze nie liczone.
+
+Wybór: **zakup H8>M10>M5 −60/−50, sprzedaż D2>M10>M5 +30/+40** (środek płaskowyżów; D2 prod buduje z D1). Pine:
+`output/tao_best_buy_h8_m10_m5_60_50_sell_d2_m10_m5_30_40.pine`, drugi wariant
+`output/tao_alt_buy_h12_m10_m5_60_50_sell_d1_m10_m5_40_40.pine`, para z BTC dla porównania
+`output/tao_btc_dry_run_pair_buy_h4_m15_m5_sell_d1_m15_m5.pine` (`AccumulationPairPineExport`).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1124,6 +1148,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| TAO: siatka i wysokości chmur (3.27) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest -Dexec.args="tao"` (oraz `tao sell`, `tao wide …`) |
 | Szybkość spadku (3.26) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationCrashSpeedBacktest` |
 | Zakup ×2 po dywergencji H4 (3.25) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDivergenceBacktest`, Pine: `AccumulationDivergencePineExport` |
 | Siatka z kontekstem H1 (3.24) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationH1BiasGridBacktest` |
