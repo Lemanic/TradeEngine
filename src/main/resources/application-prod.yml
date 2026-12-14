@@ -312,3 +312,13 @@ accumulation:
     symbol: BTCUSD
     state-file: accumulation-h8-floor-budget.json
     notify: true
+  # Trzecia wersja na sucho (2026-12): TAO jako HODL + nakładka (docs/momentum-accumulation-research.md 3.29).
+  # Rdzeń 1000 USD kupiony po pierwszej cenie i trzymany (to jest HODL); na sygnale kupna pożyczka 25% kapitału
+  # do 1,25x, spłata na sygnale sprzedaży albo przy TP +5% od średniej dokładek, bez SL. Kupno H8>M10>M5 −60/−50,
+  # sprzedaż D2>M10>M5 +30/+40 (część 3.27). Wiadomości „TAO · ”, historia variant = TAO, ta sama tabela.
+  # Pełna lista ustawień: config/AccumulationOverlayDryRunProperties.
+  overlay-tao:
+    enabled: true
+    symbol: TAOBUSD
+    state-file: accumulation-tao-overlay.json
+    notify: true

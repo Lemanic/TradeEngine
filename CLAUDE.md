@@ -396,6 +396,19 @@ CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → Accumulat
   from `AbstractAccumulationDryRunProperties`; two runs on one state file stop the start.
   `AccumulationDryRunH8ServiceTest` pins that its live signals equal the backtest with M10 grouped by hand.
 
+- **A third dry run, `accumulation.overlay-tao`** (2026-12): TAO as **HODL plus a leveraged overlay**
+  (`docs/momentum-accumulation-research.md` 3.29), a different account (`domain/accumulation/OverlayLedger`,
+  `OverlayDryRunService`): 1000 USD of core bought at the first live price and never sold (that is the HODL it is
+  compared with), a buy signal borrows 25% of equity up to 1.25x, the loan is repaid on a sell signal or at the take
+  profit +5% over the overlay's average (checked on the M5 high of candles after the last buy), no stop, maintenance 10%
+  (Hyperliquid TAO 5x). Signals H8 > M10 > M5 −60/−50, sell D2 > M10 > M5 +30/+40 (part 3.27). File
+  `accumulation-tao-overlay.json` (another account kind's file fails the read), rows `variant` = `TAO` in the same table
+  — there `btc*` columns hold TAO, `core_btc_after` the core coins, and a take profit is a `SELL` with cycle 0 and
+  `skip_reason` = `take profit +5%`. Messages `TAO · `. The signal half is shared: `DryRunSignals` (rules, warm-up
+  replay, M10 buckets, zones) drives both account kinds, so the H4/H8 tests pin it for the overlay too;
+  `OverlayDryRunServiceTest` pins signals = backtest and the account = `OverlayBacktest`'s arithmetic on M5, restart
+  included.
+
 Prod runs `ddl-auto: validate` and the entity is scanned whether the flag is on or off, so run
 `sql/accumulation_dry_run_trade_schema.sql` **before** deploying the jar — and, on a table created before the second
 run, `sql/accumulation_dry_run_trade_variant.sql` (adds `variant`, default `H4`; safe to run twice).

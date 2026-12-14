@@ -68,14 +68,20 @@ final class DryRunMessages {
      * range inverted back here.
      */
     static String zone(Settings s, Zone z, AccumulationLedger.Snapshot account) {
-        AccumulationDryRunService.Side side = z.buy() ? s.buy() : s.sell();
+        String head = zoneHeader(s.symbol().code(), s.buy(), s.sell(), z);
+        return z.opened() ? head : head + '\n' + account(account, s);
+    }
+
+    /** The zone part of a zone message, without the account; an opened zone's text is complete. */
+    static String zoneHeader(String symbol, AccumulationDryRunService.Side buy, AccumulationDryRunService.Side sell, Zone z) {
+        AccumulationDryRunService.Side side = z.buy() ? buy : sell;
         AccumulationRule.Config c = side.config();
         AccumulationRule.Cycle cycle = z.cycle();
         double sign = z.buy() ? 1 : -1;
         String kind = z.buy() ? "zakupu" : "sprzedaży";
         StringBuilder m = new StringBuilder();
         if (z.opened()) {
-            m.append(String.format(PL, "%s %s · strefa %s otwarta (na sucho)%n", z.buy() ? "🟦" : "🟧", s.symbol().code(), kind));
+            m.append(String.format(PL, "%s %s · strefa %s otwarta (na sucho)%n", z.buy() ? "🟦" : "🟧", symbol, kind));
             m.append(String.format(PL, "cykl %d · %s wt1 %s %s %s · cena %s%n", cycle.number(), side.context(),
                     wt(sign * cycle.startContextWt1()), z.buy() ? "<" : ">", wt(sign * c.contextBelow()), usd(z.price())));
             m.append(String.format(PL, "%s: %s %s, gdy %s wt1 %s %s · kolejna ≥ %s%% %s · koniec %d świece %s po %s %s",
@@ -84,7 +90,7 @@ final class DryRunMessages {
                     c.contextBarsAfterTrough(), side.context(), z.buy() ? "dołku" : "szczycie", side.context()));
             return m.toString();
         }
-        m.append(String.format(PL, "⬜ %s · strefa %s zamknięta (na sucho)%n", s.symbol().code(), kind));
+        m.append(String.format(PL, "⬜ %s · strefa %s zamknięta (na sucho)%n", symbol, kind));
         m.append(String.format(PL, "cykl %d · trwała %s · %s: %d · %s %s wt1 %s", cycle.number(),
                 duration(Duration.between(cycle.start(), cycle.end())), z.buy() ? "zakupy" : "sprzedaże",
                 cycle.signals().size(), z.buy() ? "najniżej" : "najwyżej", side.context(), wt(sign * cycle.lowestContextWt1())));
@@ -93,8 +99,17 @@ final class DryRunMessages {
             double high = z.buy() ? cycle.high() : 1 / cycle.low();
             m.append(String.format(PL, " · cena %s – %s", usd(low), usd(high)));
         }
-        m.append('\n').append(account(account, s));
         return m.toString();
+    }
+
+    /** The wt1 line of a signal: a sale's wt1 comes from the mirrored rule, so it is negated back. */
+    static String signalLine(AccumulationDryRunService.Side buySide, AccumulationDryRunService.Side sellSide, boolean buy,
+                             AccumulationRule.Signal sig) {
+        AccumulationDryRunService.Side side = buy ? buySide : sellSide;
+        double sign = buy ? 1 : -1;
+        return String.format(PL, "cykl %d · %s %d · wt1 %s %s · %s %s · %s %s", sig.cycle(), buy ? "zakup" : "sprzedaż",
+                sig.number(), side.context(), wt(sign * sig.contextWt1()), side.window(), wt(sign * sig.windowWt1()),
+                side.entry(), wt(sign * sig.entryWt1()));
     }
 
     static String topUp(Settings s, AccumulationLedger.TopUp t, double price, AccumulationLedger.Snapshot after) {
@@ -153,36 +168,36 @@ final class DryRunMessages {
         return String.join(", ", l.topUps().stream().map(t -> usd(t.usd()) + " USD przy " + usd(t.price())).toList());
     }
 
-    private static String num1(double v) {
+    static String num1(double v) {
         return String.format(PL, "%.1f", v);
     }
 
-    private static String running(Optional<AccumulationRule.Cycle> cycle) {
+    static String running(Optional<AccumulationRule.Cycle> cycle) {
         return cycle.map(c -> String.format(PL, "trwa (cykl %d)", c.number())).orElse("brak");
     }
 
-    private static String duration(Duration d) {
+    static String duration(Duration d) {
         long hours = d.toHours();
         return hours >= 24 ? String.format(PL, "%d d %d h", hours / 24, hours % 24) : String.format(PL, "%d h", hours);
     }
 
-    private static String num(double v) {
+    static String num(double v) {
         return v == Math.rint(v) ? String.format(PL, "%.0f", v) : String.format(PL, "%s", v);
     }
 
-    private static String pct(double share) {
+    static String pct(double share) {
         return String.format(PL, "%.1f%%", share * 100);
     }
 
-    private static String usd(double v) {
+    static String usd(double v) {
         return String.format(PL, "%,.2f", v);
     }
 
-    private static String btc(double v) {
+    static String btc(double v) {
         return String.format(PL, "%.6f", v);
     }
 
-    private static String wt(double v) {
+    static String wt(double v) {
         return String.format(PL, "%+.1f", v);
     }
 }

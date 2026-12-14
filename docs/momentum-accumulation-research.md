@@ -1058,6 +1058,12 @@ po ostatnim zakupie (pierwsza wersja liczyła na D1 i zawyżała TP na TAO — o
 - Ostrożnie: TAO to 3 lata danych i nakładające się okna, a TP wybrany na tych samych danych — do sprawdzenia na żywo
   (wersja na sucho) przed pieniędzmi. 2x bez SL odpada na obu rynkach.
 
+**Na sucho od 2026-12 (trzecia wersja, `accumulation.overlay-tao`):** TAO, rdzeń 1000 USD kupiony po pierwszej cenie
+na żywo, do 1,25x, paczka 25%, TP +5%, bez SL. Wybrane TP +5% zamiast +10%: średnio tyle samo (1,058 / 1,060), lepsze
+najgorsze okno (0,845 / 0,800) i więcej zdarzeń do obserwacji (≈ 14 / 10 dokładek w roku). Na żywo TP sprawdzany na
+szczycie każdej M5 po ostatnim zakupie (w backtestcie H1) — odrobinę częściej. Porównanie z HODL wprost w wiadomościach
+(„konto/HODL”) i w tabeli (`core_btc_after` = sztuki HODL).
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
