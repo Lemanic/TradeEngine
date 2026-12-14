@@ -1099,6 +1099,31 @@ jeszcze 36% spadku.
 krach 05.2021 o −55%) ten sam wariant 2x bez SL dał 0,80–0,92 wobec HODL i do 6 likwidacji. Wariant 2x działa, dopóki
 nie trafi się spadek rzędu 40–50% od cen dokładek. W latach 2022–2025 taki spadek nie wystąpił, ale przed 2022 tak.
 
+### 3.31 Ręczny backtest 13.06–1.11.2022: jak sprzedawać (2026-12-14)
+
+`scripts/accumulation/manual_2022_exits.py`. Właściciel ręcznie zaznaczył poziomy kupna i sprzedaży z tego okresu.
+Skrypt odtwarza je z różnymi regułami wyjścia:
+
+- około 20 zakupów i 20 sprzedaży, daty ±dzień, kwoty sprzedaży często szacowane;
+- wejście: drabinka 10% / 25% / 50% kapitału, czwarty zakup za resztę, reset po sprzedaży;
+- kapitał 1000 USD, lewar 1x, bez opłat, wycena po zamknięciach CRYPTO:BTCUSD.
+
+Okres był boczny: BTC od 22,5k do 20,5k, z dołkiem 17,6k i szczytem 25k.
+
+| Reguła wyjścia | Kapitał 1.11 | Wobec HODL od 13.06 | Wobec HODL od 18k |
+| --- | --- | --- | --- |
+| wszystko sprzedawalne, 25–100% na alert | 1329–1351 | 1,46–1,48 | 1,17–1,19 |
+| notatki właściciela (kwoty sprzedaży odczytane) | 1332 | 1,46 | 1,17 |
+| core 20 / 30 / 50 / 70% kapitału, 100% nadwyżki | 1332 / 1315 / 1278 / 1231 | 1,46 / 1,44 / 1,40 / 1,35 | 1,17 / 1,16 / 1,12 / 1,08 |
+| sprzedaż maks. 25–75% dokładek | 1133–1211 | 1,24–1,33 | 1,00–1,06 |
+| HODL od 13.06 (22 458) | 912 | — | — |
+
+**Kolejność reguł wynika z rynku bocznego: im więcej się sprzedaje na alertach, tym lepiej.** Prawie cała przewaga
+nad HODL od 13.06 pochodzi z wejścia 85% kapitału przy 18k. Wobec HODL kupionego po tej samej cenie zostaje +0…+19%.
+
+W trendzie wzrostowym kolejność się odwraca: tam wygrywa trzymanie BTC (3.30). Alert 14.08 przy 24,5k, który
+właściciel pominął, dawał +1% przy sprzedaży 25–50% na alert.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
