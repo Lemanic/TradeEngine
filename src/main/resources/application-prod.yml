@@ -303,3 +303,22 @@ accumulation:
       - price: 35000
         usd: 500
     sell-mode: REPAY_LOAN
+  # Druga wersja na sucho (2026-12): najlepsza para z siatek, kupno H8>M10>M5 −50/−50, sprzedaż H12>M10>M5 +50/+40
+  # (docs/momentum-accumulation-research.md 3.15–3.16), ten sam plan, własne konto i plik stanu. M10 składa sama z M5.
+  # Wiadomości z przedrostkiem „H8 · ”, historia z variant = H8 — sql/accumulation_dry_run_trade_variant.sql PRZED jarką.
+  # notify: false = bez Telegrama, tylko tabela.
+  dry-run-h8:
+    enabled: true
+    symbol: BTCUSD
+    state-file: accumulation-h8-floor-budget.json
+    notify: true
+  # Trzecia wersja na sucho (2026-12): TAO jako HODL + nakładka (docs/momentum-accumulation-research.md 3.29).
+  # Rdzeń 1000 USD kupiony po pierwszej cenie i trzymany (to jest HODL); na sygnale kupna pożyczka 25% kapitału
+  # do 1,25x, spłata na sygnale sprzedaży albo przy TP +5% od średniej dokładek, bez SL. Kupno H8>M10>M5 −60/−50,
+  # sprzedaż D2>M10>M5 +30/+40 (część 3.27). Wiadomości „TAO · ”, historia variant = TAO, ta sama tabela.
+  # Pełna lista ustawień: config/AccumulationOverlayDryRunProperties.
+  overlay-tao:
+    enabled: true
+    symbol: TAOBUSD
+    state-file: accumulation-tao-overlay.json
+    notify: true

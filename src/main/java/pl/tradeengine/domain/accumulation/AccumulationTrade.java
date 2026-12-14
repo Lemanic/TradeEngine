@@ -13,7 +13,7 @@ import java.util.Objects;
  * @param btc       BTC bought or sold; zero when skipped
  * @param usd       dollars spent or received; zero when skipped
  */
-public record AccumulationTrade(Long id, String symbol, Side side, Instant signalTime, int cycle, int number,
+public record AccumulationTrade(Long id, String symbol, String variant, Side side, Instant signalTime, int cycle, int number,
                                 BigDecimal price, boolean executed, String skipReason, BigDecimal btc, BigDecimal usd,
                                 double contextWt1, double windowWt1, double entryWt1, BigDecimal equityAfter,
                                 BigDecimal cashAfter, BigDecimal btcAfter, BigDecimal coreBtcAfter, double exposureAfter,
@@ -23,6 +23,7 @@ public record AccumulationTrade(Long id, String symbol, Side side, Instant signa
 
     public AccumulationTrade {
         Objects.requireNonNull(symbol, "symbol");
+        Objects.requireNonNull(variant, "variant");
         Objects.requireNonNull(side, "side");
         Objects.requireNonNull(signalTime, "signalTime");
         Objects.requireNonNull(price, "price");
@@ -35,7 +36,7 @@ public record AccumulationTrade(Long id, String symbol, Side side, Instant signa
     }
 
     public AccumulationTrade withId(Long newId) {
-        return new AccumulationTrade(newId, symbol, side, signalTime, cycle, number, price, executed, skipReason, btc, usd,
+        return new AccumulationTrade(newId, symbol, variant, side, signalTime, cycle, number, price, executed, skipReason, btc, usd,
                 contextWt1, windowWt1, entryWt1, equityAfter, cashAfter, btcAfter, coreBtcAfter, exposureAfter, recordedAt);
     }
 }

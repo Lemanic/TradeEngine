@@ -47,6 +47,9 @@ import java.util.Map;
  * <pre>MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest</pre>
  * Check of chosen triples on other data: {@code -Dexec.args="binance H8>M10>M5,H4>M15>M5"} — Binance BTCUSDT,
  * periods 2018–2019, 2020–2021, 2022-01..06 (before the bull market the grid was run on).
+ * TAO ({@code -Dexec.args=tao}, with {@code sell} for selling): CRYPTO:TAOBUSD M5 from {@code data/tao_m5.csv}
+ * (TradingView exports, git-ignored), 2023-11 → 2026-11, chosen on 2023-11..2025-04, checked on 2025-05..2026-11
+ * (part 3.27).
  */
 public class AccumulationTimeframeGridBacktest {
 
@@ -90,6 +93,9 @@ public class AccumulationTimeframeGridBacktest {
         List<String> a = new ArrayList<>(List.of(args));
         boolean sell = a.remove("sell");
         boolean binance = a.remove("binance");
+        boolean tao = a.remove("tao");
+        // wider cloud heights for the chosen triples: buying −30…−80 / −30…−70, selling +20…+70 / +20…+60
+        boolean wide = a.remove("wide");
         java.util.Set<String> only = a.isEmpty() ? null : java.util.Set.of(a.getFirst().split(","));
         if (sell) {
             CONTEXT = List.of("H4", "H8", "H12", "D1", "D2", "D3");
@@ -103,8 +109,20 @@ public class AccumulationTimeframeGridBacktest {
                     new PeriodDef("2022-01..06", YearMonth.of(2022, 1), YearMonth.of(2022, 7)));
             SIM_FROM = ZonedDateTime.of(2017, 11, 1, 0, 0, 0, 0, ZoneOffset.UTC);
         }
+        if (wide) {
+            CONTEXT_BELOW = sell ? new double[]{-20, -30, -40, -50, -60, -70} : new double[]{-30, -40, -50, -60, -70, -80};
+            WINDOW_BELOW = sell ? new double[]{-20, -30, -40, -50, -60} : new double[]{-30, -40, -50, -60, -70};
+        }
+        if (tao) {
+            PERIODS = List.of(
+                    new PeriodDef("2023-11..2026-11", YearMonth.of(2023, 11), YearMonth.of(2026, 12)),
+                    new PeriodDef("wybór 2023-11..2025-04", YearMonth.of(2023, 11), YearMonth.of(2025, 5)),
+                    new PeriodDef("spr. 2025-05..2026-11", YearMonth.of(2025, 5), YearMonth.of(2026, 12)));
+            SIM_FROM = ZonedDateTime.of(2023, 11, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+        }
         List<PriceCandle> m5 = new HistoricalCandleLoader().loadFromCsv(
-                Path.of(binance ? "data/binance/btcusdt_m5.csv" : "data/btc_m5.csv"), new Symbol("BTCUSD"), Timeframe.M5);
+                Path.of(tao ? "data/tao_m5.csv" : binance ? "data/binance/btcusdt_m5.csv" : "data/btc_m5.csv"),
+                new Symbol(tao ? "TAOBUSD" : "BTCUSD"), Timeframe.M5);
         Map<String, List<Bar>> bars = new LinkedHashMap<>();
         TF.forEach((name, d) -> bars.put(name, sell ? SignalMirror.bars(bars(m5, d)) : bars(m5, d)));
         List<Candle> d1 = scorer(CandleResampler.resample(m5, Timeframe.D1));
@@ -157,7 +175,8 @@ public class AccumulationTimeframeGridBacktest {
             }
             csv.append('\n');
         });
-        Path out = Path.of("output/btc_accumulation_timeframes" + (sell ? "_sell" : "") + (binance ? "_binance" : "") + ".csv");
+        Path out = Path.of("output/" + (tao ? "tao" : "btc") + "_accumulation_timeframes" + (sell ? "_sell" : "")
+                + (binance ? "_binance" : "") + (wide ? "_wide" : "") + ".csv");
         Files.createDirectories(out.getParent());
         Files.writeString(out, csv);
 
@@ -172,7 +191,8 @@ public class AccumulationTimeframeGridBacktest {
                     list.stream().mapToDouble(r -> r.over()[1]).average().orElse(Double.NaN),
                     list.stream().mapToDouble(r -> r.over()[2]).average().orElse(Double.NaN), best,
                     (int) list.stream().filter(r -> r.over()[1] > 0 && r.over()[2] > 0).count(),
-                    list.stream().mapToInt(r -> r.buys()[0]).average().orElse(0) / (binance ? 24.0 : 40.0)));
+                    list.stream().mapToInt(r -> r.buys()[0]).average().orElse(0)
+                            / PERIODS.getFirst().from().until(PERIODS.getFirst().toExclusive(), java.time.temporal.ChronoUnit.MONTHS)));
         });
         summaries.sort(Comparator.comparingDouble(Summary::mean).reversed());
         System.out.println("trójka            | średnio 9 progów: " + String.join("  ", PERIODS.stream().map(PeriodDef::name).toList())

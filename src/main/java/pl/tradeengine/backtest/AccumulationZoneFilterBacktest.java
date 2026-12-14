@@ -502,6 +502,12 @@ public class AccumulationZoneFilterBacktest {
     }
 
     static Outcome run(List<Bar> d1, List<Alert> alerts, Instant from, Instant to, double start, double base) {
+        return run(d1, alerts, from, to, start, base, a -> 1);
+    }
+
+    /** As above, each buy's packet times {@code multiplier} (1 = the plan). */
+    static Outcome run(List<Bar> d1, List<Alert> alerts, Instant from, Instant to, double start, double base,
+                       java.util.function.ToDoubleFunction<Alert> multiplier) {
         AccumulationLedger.Settings plan = new AccumulationLedger.Settings(500, start * 0.4, start * 0.6, 0.7, 2.0, base,
                 2.5, 0.1095, 30, 0.0125, 10, List.of(new AccumulationLedger.TopUp(start * 0.7, 500)),
                 AccumulationLedger.SellMode.REPAY_LOAN);
@@ -532,7 +538,7 @@ public class AccumulationZoneFilterBacktest {
                         holdBtc += 500 / a.price();
                         topUpPrice = a.price();
                     }
-                    ledger.buy(a.price(), a.time());
+                    ledger.buy(a.price(), a.time(), multiplier.applyAsDouble(a));
                 } else if (ledger.sell(a.price(), a.time()).done()) {
                     sales++;
                 }

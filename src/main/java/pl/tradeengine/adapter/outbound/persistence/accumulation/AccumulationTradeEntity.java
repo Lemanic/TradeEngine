@@ -32,6 +32,10 @@ public class AccumulationTradeEntity {
     @Column(name = "symbol", nullable = false, length = 64)
     private String symbol;
 
+    /** Which dry run wrote the row ({@code H4}, {@code H8}); sql/accumulation_dry_run_trade_variant.sql adds it on prod. */
+    @Column(name = "variant", nullable = false, length = 16)
+    private String variant;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "side", nullable = false, length = 8)
     private AccumulationTrade.Side side;

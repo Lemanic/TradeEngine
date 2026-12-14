@@ -9,12 +9,14 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pine overlay of an accumulation run, optionally with its profit-taking: buys as numbered markers under
@@ -90,7 +92,18 @@ public class AccumulationPineExporter {
      * One set of signals to draw. {@code config} holds the thresholds as the simulator saw them — for a SELL
      * track the mirrored, negative ones; they are printed with their real sign.
      */
-    public record Track(Side side, List<Cycle> cycles, Config config, Layers layers) {}
+    public record Track(Side side, List<Cycle> cycles, Config config, Layers layers, Set<Instant> highlighted,
+                        String highlightText) {
+        public Track(Side side, List<Cycle> cycles, Config config, Layers layers) {
+            this(side, cycles, config, layers, Set.of(), null);
+        }
+    }
+
+    /**
+     * Extra markers on the candles holding the given instants, e.g. the confirmations of H4 divergences. Times are
+     * matched like the signals: the candle whose span holds the instant.
+     */
+    public record Marker(String title, List<Instant> times, String shape, String location, String color, String text) {}
 
     public void export(List<Cycle> allCycles, Config config, Layers layers, String title, Path outputPath) throws IOException {
         export(List.of(new Track(Side.BUY, allCycles, config, layers)), title, List.of(), outputPath);
@@ -103,6 +116,11 @@ public class AccumulationPineExporter {
     }
 
     public void export(List<Track> tracks, String title, List<String[]> extraRows, Path outputPath) throws IOException {
+        export(tracks, title, extraRows, List.of(), outputPath);
+    }
+
+    public void export(List<Track> tracks, String title, List<String[]> extraRows, List<Marker> markers, Path outputPath)
+            throws IOException {
         try (BufferedWriter w = Files.newBufferedWriter(outputPath)) {
             w.write("//@version=6\n");
             w.write("// Wygenerowane przez backtest akumulacji — nie edytuj ręcznie.\n");
@@ -127,6 +145,10 @@ public class AccumulationPineExporter {
                 rows.add(new String[]{t.side().many, all.size() + (all.size() > shownSignals ? " (ost. " + shownSignals + ")" : "")});
                 rows.add(new String[]{t.side().emptyCyclesLabel,
                         String.valueOf(t.cycles().stream().filter(c -> c.buys().isEmpty()).count())});
+            }
+            for (int m = 0; m < markers.size(); m++) {
+                writeMarker(w, markers.get(m), "m" + m);
+                rows.add(new String[]{markers.get(m).title(), String.valueOf(Math.min(markers.get(m).times().size(), MAX_OBJECTS))});
             }
             rows.addAll(extraRows);
 
@@ -176,6 +198,9 @@ public class AccumulationPineExporter {
             add(columns, p + "W1", wt(b.contextWt1()));
             add(columns, p + "W2", wt(b.windowWt1()));
             add(columns, p + "W3", wt(b.entryWt1()));
+            if (!t.highlighted().isEmpty()) {
+                add(columns, p + "X", t.highlighted().contains(b.time().toInstant()) ? "1" : "0");
+            }
         }
         for (Cycle c : cycles) {
             add(columns, q + "From", ms(c.start()));
@@ -188,7 +213,7 @@ public class AccumulationPineExporter {
         w.write("\n// ── " + s.many.toLowerCase(Locale.ROOT) + " ──\n");
         for (String name : columns.keySet()) {
             String type = name.endsWith("T") || name.endsWith("N") || name.endsWith("C") || name.endsWith("From")
-                    || name.endsWith("To") || name.endsWith("No") ? "int" : "float";
+                    || name.endsWith("To") || name.endsWith("No") || name.endsWith("X") ? "int" : "float";
             w.write("var " + name + " = array.new_" + type + "()\n");
         }
         // The data sits in functions: inlined in the main body, a few thousand values exceed its size (CE10295
@@ -223,11 +248,26 @@ public class AccumulationPineExporter {
             w.write("    " + p + "i += 1\n");
             w.write("int " + p + "N0 = na\nint " + p + "C0 = na\nfloat " + p + "P0 = na\nfloat " + p + "W10 = na\nfloat "
                     + p + "W20 = na\nfloat " + p + "W30 = na\nint " + p + "K = 0\n");
+            if (!t.highlighted().isEmpty()) {
+                w.write("int " + p + "X0 = 0\n");
+            }
             w.write("while " + p + "i < array.size(" + p + "T) and array.get(" + p + "T, " + p + "i) < time_close\n");
             for (String f : List.of("N", "C", "P", "W1", "W2", "W3")) {
                 w.write("    " + p + f + "0 := array.get(" + p + f + ", " + p + "i)\n");
             }
+            boolean highlight = !t.highlighted().isEmpty();
+            if (highlight) {
+                w.write("    " + p + "X0 := math.max(" + p + "X0, array.get(" + p + "X, " + p + "i))\n");
+            }
             w.write("    " + p + "K += 1\n    " + p + "i += 1\n");
+            if (highlight) {
+                w.write(String.format(Locale.ROOT, "plotshape(%sX0 == 1, '%s: %s', shape.diamond, %s, color.orange, text='%s', "
+                        + "textcolor=color.orange, size=size.small, display=display.pane)%n", p, s.one, t.highlightText(),
+                        // on the other side of the candle, so the numbered label stays readable
+                        s == Side.BUY ? "location.abovebar" : "location.belowbar",
+                        t.highlightText()));
+                w.write("plot(" + p + "X0 == 1 ? 1 : na, '" + s.one + ": " + t.highlightText() + "', display=display.data_window)\n");
+            }
             // TradingView allows 64 plots per script and a plotshape with text counts double: numbered labels only up
             // to MAX_NUMBERED, one shared label for the rest (the exact number stays in the data window)
             for (int k = 1; k <= Math.min(maxNumber, MAX_NUMBERED); k++) {
@@ -270,6 +310,40 @@ public class AccumulationPineExporter {
                     + s.cyclesLabel + "')\n");
             w.write("plot(" + q + "Now, '" + s.cyclesLabel + ": nr', display=display.data_window)\n");
         }
+    }
+
+    private void writeMarker(BufferedWriter w, Marker m, String id) throws IOException {
+        List<Instant> times = m.times().stream().sorted().toList();
+        times = times.subList(Math.max(0, times.size() - MAX_OBJECTS), times.size());
+        w.write("\n// ── " + m.title() + " ──\n");
+        w.write("var " + id + "T = array.new_int()\n");
+        int chunk = VALUES_PER_LINE * LINES_PER_FUNCTION;
+        List<String> calls = new ArrayList<>();
+        for (int i = 0; i < times.size(); i += chunk) {
+            String fn = "fill_" + id + "_" + (i / chunk);
+            calls.add(fn + "(" + id + "T)");
+            w.write(fn + "(a) =>\n");
+            for (int j = i; j < Math.min(i + chunk, times.size()); j += VALUES_PER_LINE) {
+                w.write("    array.concat(a, array.from(" + String.join(",", times.subList(j, Math.min(j + VALUES_PER_LINE, times.size()))
+                        .stream().map(x -> String.valueOf(x.toEpochMilli())).toList()) + "))\n");
+            }
+            w.write("    a\n");
+        }
+        w.write("fill_" + id + "() =>\n");
+        for (String c : calls) {
+            w.write("    " + c + "\n");
+        }
+        w.write("    true\n");
+        w.write("if barstate.isfirst\n    fill_" + id + "()\n");
+        w.write("var int " + id + "i = 0\n");
+        w.write("while " + id + "i < array.size(" + id + "T) and array.get(" + id + "T, " + id + "i) < time\n");
+        w.write("    " + id + "i += 1\n");
+        w.write("bool " + id + "Hit = false\n");
+        w.write("while " + id + "i < array.size(" + id + "T) and array.get(" + id + "T, " + id + "i) < time_close\n");
+        w.write("    " + id + "Hit := true\n");
+        w.write("    " + id + "i += 1\n");
+        w.write(String.format(Locale.ROOT, "plotshape(%sHit, '%s', %s, %s, %s, text='%s', textcolor=%s, size=size.tiny, display=display.pane)%n",
+                id, m.title(), m.shape(), m.location(), m.color(), m.text(), m.color()));
     }
 
     private static void add(Map<String, List<String>> columns, String name, String value) {

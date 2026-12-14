@@ -933,6 +933,253 @@ płaskowyżu (średnia wariantu i sąsiadów ±10), pakiet dopasowany do liczby 
   więcej alertów, ale każdy jest słabszy; to materiał dla projektu masterminda (transakcje z TP/SL), nie zamiennik
   akumulacji.
 
+### 3.25 Zakup ×2 po dywergencji byczej na H4 (2026-12-13, branch `accumulation-h4-divergence`)
+
+Pomysł z TODO: gdy drugi dołek H4 potwierdzi dywergencję byczą, kupować dwa razy więcej. Reguła wersji na sucho
+(H4>M15>M5 −60/−50, sprzedaż D1>M15>M5 +40/+40); każdy zakup w ciągu K świec H4 po potwierdzeniu dywergencji ma
+paczkę ×2 (`AccumulationLedger.buy(price, at, packetMultiplier)`, tylko do badań). Dywergencja jak na produ
+(`WavetrendDivergenceDetector`: wt1, piwoty 5/1, drugi dołek niżej cenowo i wyżej na wt1, 2–100 świec), potwierdzona
+na zamknięciu świecy po dołku — liczą się tylko zakupy po nim. Filtry: dowolna / 2. dołek < −60 / oba < −60 /
+oba < −50; K = 1, 2, 3, 6, 12. Binance 2017 → 2026-11 (`AccumulationDivergenceBacktest`,
+`output/btc_accumulation_divergence.csv` i `.txt`). Kontrola: podwojenie tylu samo losowych zakupów (sygnały 1000
+losowań w każdym okresie, pieniądze 200).
+
+- **Mało zakupów do podwojenia**: 117 dywergencji byczych H4 w 8,5 roku (32 z 2. dołkiem < −60), a po potwierdzeniu
+  przypada tylko 5–79 z 500 zakupów. Reguła kupuje przed dołkiem (w spadający nóż), a cykl kończy się 3 świece H4 po
+  nim, więc po potwierdzeniu zostaje niewiele okazji.
+- **Sygnały: bez przewagi, raczej gorzej.** Podwojenie zmienia przewagę nad DCA o 0…−0,8 pp; w 2023–24 gorzej niż
+  99% losowych podwojeń. Po potwierdzeniu cena już odbiła, więc te zakupy są droższe niż te z samego dołka.
+- **Pieniądze (plan ze strefą, 29 okien): bez zmian** — kapitał/hold 0,841–0,848 wobec 0,845, lepszy w 2–8 z 29 okien.
+- **Wniosek: nie wdrażać.** Dywergencja potwierdza się za późno, żeby zwiększać zakupy. Możliwy następny krok:
+  dywergencja „w trakcie” — cena już poniżej poprzedniego dołka, a wt1 H4 wyżej niż przy nim (znane bez czekania na
+  potwierdzenie), wtedy zakupy ×2.
+
+Pine: `output/btc_accumulation_h4_divergence.pine` (`AccumulationDivergencePineExport`) — zakupy i sprzedaże wersji
+na sucho, pomarańczowy romb „×2” nad świecą przy podwojonych zakupach (2. dołek < −60, 12 świec), fioletowe „D” przy
+każdej dywergencji byczej H4 (CRYPTO:BTCUSD od 2022-04: 271 zakupów, 21 podwojonych, 61 dywergencji).
+
+### 3.26 Szybki czy wolny spadek: jak akumuluje plan ze strefą (2026-12-13)
+
+Plan zakłada spadek ~50k → dno 20–25k w 3–4 miesiące. Paczki zależą jednak od poziomów ceny, nie od czasu — krótszy
+spadek zmienia tylko liczbę sygnałów po drodze. Sprawdzone na prawdziwych spadkach BTC 2018–2026 (Binance), każdy od
+szczytu z poziomami względem niego (strefa −40%, przetrwanie −60%, +500 przy −30%, baza 30%, 2x), obie strategie
+(`AccumulationCrashSpeedBacktest`, `output/btc_accumulation_crash_speed.txt`). Średnia = cena zakupów (bez sprzedaży).
+
+| Spadek | Dni, głębokość | Zakupy H4 / H8 | Śr. zakupu vs szczyt (H4 / H8) | Lewar na dnie | Kapitał / hold 90 dni po dnie (H4 / H8) |
+| --- | --- | --- | --- | --- | --- |
+| II–III 2020 (covid) | 27, −54% | 12 / 9 | −34% / −34% | 2,6x | 1,26 / 1,19 |
+| XI–XII 2018 | 38, −51% | 11 / 14 | −33% / −33% | 2,4x | 1,23 / 1,22 |
+| XI 2022 (FTX) | 16, −26% | 8 / 8 | −15% / −18% | 0,8x | 1,11 / 1,13 |
+| XI 2021–I 2022 | 75, −48% | 13 / 15 | −32% / −30% | 2,0x | 1,14 / 1,10 |
+| I–IV 2025 | 77, −28% | 11 / 11 | −16% / −19% | 1,0x | 1,14 / 1,17 |
+| IV–VI 2022 (Luna) | 81, −60% | 15 / 23 | −32% / −34% | **3,4x** | **0,83 / 0,93** |
+| IV–VII 2021 | 98, −53% | 11 / 22 | −33% / −36% | 2,6x | 1,31 / 1,17 |
+| III–VIII 2024 | 145, −26% | 11 / 12 | −23% / −24% | 0,7x | 0,99 / 0,99 |
+| X 2025–XI 2026 | 267, −53% | 17 / 24 | −38% / −41% | 2,5x / 2,1x | 1,02 / 1,10 |
+
+**Wnioski:** szybkość spadku nie szkodzi — w spadkach 1-miesięcznych przychodzi tyle samo sygnałów (9–14), plan
+wydaje cały budżet (do limitu 2x) i średnia wychodzi ~−33% od szczytu, tak jak w spadkach 3-miesięcznych; 90 dni po
+dnie to 1,2–1,3 holdu. O wyniku decyduje **głębokość**: gdy dno sięga przetrwania (Luna −60%), lewar na dnie rośnie
+do 3,4x (limit 2x działa tylko przy zakupie) i plan przegrywa z holdem. Płytkie spadki (−26…−28%) kończą się bez
+pożyczki, z wynikiem 1,0–1,15. H4 i H8 wypadają podobnie; H8 robi więcej zakupów i lepiej zniósł 2022 i 2025–26.
+
+### 3.27 TAO: siatka interwałów i wysokości chmur (2026-12-13)
+
+Dane: CRYPTO:TAOBUSD M5 z TradingView (eksporty użytkownika, sklejone do `data/tao_m5.csv`, git-ignored), ciągłe od
+2023-09-04 (wcześniej dziury), wrzesień–październik 2023 na rozgrzewkę. Wyniki od 2023-11: całość XI 2023 – XI 2026,
+wybór XI 2023 – IV 2025, sprawdzenie V 2025 – XI 2026. Ta sama miara co dla BTC (nad medianą 1000 losowych zestawów).
+`AccumulationTimeframeGridBacktest` z `-Dexec.args="tao"` / `"tao sell"`, szerokie progi `"tao wide <trójki>"`;
+`output/tao_accumulation_timeframes*.txt|csv`.
+
+- **Zakup: kontekst H8 / H12**, np. H12>M10>M5, H8>M20>M10, H12>M15>M5, H8>M15>M5 (średnio 9 progów +7,5…+7,8 pp,
+  wszystkie 9/9 na plusie w obu okresach). H8>M10>M5 +7,46; para z BTC H4>M15>M5 +6,30 (36. miejsce).
+- **Wysokość chmury przy zakupie: kontekst −60 to płaskowyż** we wszystkich trójkach H8/H12 (okno −30…−60 prawie bez
+  różnicy); −70 słabiej, −80 źle. Dla kontekstu H4 optimum przesuwa się na −70. Najlepiej na sprawdzeniu:
+  H8>M10>M5 −60 (+6,5…+6,7 pp) i H8>M20>M10 −60 (+6,6…+7,2).
+- **Sprzedaż: kontekst D1 / D2** (średnio +13,0…+13,5 pp, 9/9). Wysokość: **D2 najlepiej nisko, +20…+40**
+  (D2>M10>M5 +16…+17 pp, sprawdzenie +14…+15); **D1 przy +40…+50** (+13,8…+14,5, sprawdzenie +10…+12). Sprzedaż z BTC
+  D1>M15>M5 +40/+40: +14,0, sprawdzenie +11,1.
+- **Przewagi 2–3× większe niż na BTC** — TAO jest dużo zmienniejsze, więc moment ma większą wagę. Pieniądze (plan ze
+  strefą z poziomami dla TAO) — jeszcze nie liczone.
+
+Wybór: **zakup H8>M10>M5 −60/−50, sprzedaż D2>M10>M5 +30/+40** (środek płaskowyżów; D2 prod buduje z D1). Pine:
+`output/tao_best_buy_h8_m10_m5_60_50_sell_d2_m10_m5_30_40.pine`, drugi wariant
+`output/tao_alt_buy_h12_m10_m5_60_50_sell_d1_m10_m5_40_40.pine`, para z BTC dla porównania
+`output/tao_btc_dry_run_pair_buy_h4_m15_m5_sell_d1_m15_m5.pine` (`AccumulationPairPineExport`).
+
+### 3.28 Plan pieniężny dla TAO: 1000 USD przy 150, strefa do 125 / 100, przetrwanie 100 / 70 (2026-12-13)
+
+`TaoPlanBacktest`, `output/tao_plan.txt`. Budżet do dna, baza 30%, bez dopłat; para z 3.27 (zakup H8>M10>M5 −60/−50,
+sprzedaż D2>M10>M5 +30/+40). **TAO na Hyperliquid ma maks. 5x, więc depozyt podtrzymania to 10%** (BTC 40x, 1,25%) —
+likwidacja przychodzi dużo bliżej. Historia: okna 12-miesięczne co miesiąc XI 2023 – XII 2025 (26), poziomy względem
+ceny startu okna; w 17–25 z 26 okien cena schodziła poniżej przetrwania (TAO spadało w roku o 40–77%).
+
+| Plan | Kapitał / hold średnio (mediana) | Lepszy od holdu | Likwidacje | Najgorsze okno |
+| --- | --- | --- | --- | --- |
+| 2x: strefa 125, przetrwanie 100 | 0,35 (0,00) | 5 / 26 | **19** | 0 |
+| 2x: strefa 125, przetrwanie 70 | 0,72 (0,81) | 8 / 26 | 8 | 0 |
+| 2x: strefa 100, przetrwanie 70 | 0,79 (0,84) | 9 / 26 | 10 | 0 |
+| 2x: strefa = przetrwanie 100 | 0,50 (0,00) | 6 / 26 | 16 | 0 |
+| spot: strefa 125, przetrwanie 70 | 0,98 (0,98) | 10 / 26 | 0 | 0,25 |
+| **spot: strefa 100, przetrwanie 70** | **1,02 (1,02)** | **18 / 26** | 0 | 0,24 |
+| spot: strefa = przetrwanie 100 | 0,99 (0,98) | 10 / 26 | 0 | 0,25 |
+
+Drabinka (prosty spadek od 150): 2x ze strefą do 125 i przetrwaniem 100 jest zlikwidowane przy ~72 (−52%), ze
+strefą 100 / przetrwaniem 70 przy ~51 (−66%); TAO historycznie spadało głębiej. Spot nie ma likwidacji: strefa 100
+rozkłada 1000 USD do 100 (średnio ~134,5), strefa 125 wydaje wszystko do 125 (średnio ~141).
+
+**Wnioski:** dla TAO **lewar 2x odpada** — przy 10% depozytu podtrzymania i rocznych spadkach 40–77% likwiduje w
+8–19 z 26 okien. **Spot ze strefą do 100** (przetrwanie 70 wpływa tylko na tempo) bije hold średnio o 2% i w 18 z 26
+okien. Uwaga: w spocie nie ma pożyczki, więc sprzedaż „spłaca pożyczkę” nic nie robi — plan to sama akumulacja; żeby
+sprzedaże D2 coś dawały, trzeba innego trybu sprzedaży (np. 50% raz na falę, 3.20).
+
+### 3.29 HODL + nakładka z lewarem (2026-12-13)
+
+`OverlayBacktest` (`-Dexec.args=tp` dla wariantów z TP), `output/overlay*.txt`. Cały kapitał (1000 USD) kupiony w dniu
+startu i nigdy niesprzedany — rdzeń = HODL; na każdym sygnale zakupu dokładka pożyczką (paczka 10% / 25% kapitału) do
+limitu 1,25x / 1,5x / 2x; spłata pożyczki na alercie sprzedaży (to, co dokładki kupiły taniej, zostaje jako dodatkowe
+sztuki), opcjonalnie SL 20% i TP +5 / +10 / +20% od średniej ceny dokładek. Finansowanie 10,95% rocznie od pożyczki,
+likwidacja przy depozycie podtrzymania (BTC 1,25%, TAO 10%). Przejście godzina po godzinie; SL i TP tylko na godzinach
+po ostatnim zakupie (pierwsza wersja liczyła na D1 i zawyżała TP na TAO — odrzucona). BTC: Binance, 29 okien
+18-miesięcznych, obie pary; TAO: 26 okien 12-miesięcznych, para z 3.27. Kapitał / HODL = sztuki / HODL.
+
+| Rynek | Najlepsze bez TP | Najlepsze z TP | Lewar 2x bez SL |
+| --- | --- | --- | --- |
+| BTC, para H4 | 1,25x, paczka 25%, SL 20%: **1,015** (16/29) | 1,25x, SL 20%, TP +20%: **1,017** (17/29) | 0,66–0,72, 6–14 likwidacji |
+| BTC, para H8 | 1,5x, paczka 25%: **1,017** (17/29) | 1,25x, SL 20%, TP +20%: **1,013** (19/29) | 0,80–0,92, do 6 likwidacji |
+| TAO | 1,25x, paczka 10%: 0,873 (1/26) — **każdy wariant bez TP przegrywa** | 1,25x, TP +5…+10%: **1,06** (15/26); 1,5x, TP +10%: **1,18** (14/26), ale do likwidacji 9%, najgorsze okno 0,63 | 0,00–0,03, 25–26 likwidacji |
+
+**Wnioski:**
+- **BTC: nakładka nie pokonuje HODL w sposób, który odróżnia się od szumu** — najlepsze warianty 1,01–1,02, mediany ~1,02–1,05,
+  najgorsze okna 0,7–0,8. Zysk z tańszych dokładek zjada finansowanie i dokupowanie w spadkach, które trwają dalej.
+- **TAO: dokładka trzymana do alertu D2 przegrywa** (pożyczka wisi przez długie spadki), **ale szybki TP (+5…+10%) zarabia**:
+  TAO odbija po dołkach, więc dokładka „kupuje dołek, oddaje odbicie” i zostawia sztuki. 1,25x: +6% wobec HODL bez likwidacji
+  (najbliżej 44%); 1,5x: +14…+18%, ale z ryzykiem (do likwidacji 9%). SL 20% na TAO szkodzi (wybija przed odbiciem).
+- Ostrożnie: TAO to 3 lata danych i nakładające się okna, a TP wybrany na tych samych danych — do sprawdzenia na żywo
+  (wersja na sucho) przed pieniędzmi. 2x bez SL odpada na obu rynkach.
+
+**Na sucho od 2026-12 (trzecia wersja, `accumulation.overlay-tao`):** TAO, rdzeń 1000 USD kupiony po pierwszej cenie
+na żywo, do 1,25x, paczka 25%, TP +5%, bez SL. Wybrane TP +5% zamiast +10%: średnio tyle samo (1,058 / 1,060), lepsze
+najgorsze okno (0,845 / 0,800) i więcej zdarzeń do obserwacji (≈ 14 / 10 dokładek w roku). Na żywo TP sprawdzany na
+szczycie każdej M5 po ostatnim zakupie (w backtestcie H1) — odrobinę częściej. Porównanie z HODL wprost w wiadomościach
+(„konto/HODL”) i w tabeli (`core_btc_after` = sztuki HODL).
+
+### 3.30 BTC H8: spadki od pierwszego zakupu i rdzeń 1x + dokładki do 2x w latach 2022–2025 (2026-12-14)
+
+`OverlayBullDrawdownBacktest`, `output/overlay_bull_drawdown.txt`. Dane jak w siatce: CRYPTO:BTCUSD M5, symulacja od
+2022-06-15. Para H8: kupno H8>M10>M5 −50/−50, sprzedaż H12>M10>M5 +50/+40. Pytanie brzmiało: czy w hossie cena
+spadła kiedyś o 50% od pierwszego alertu?
+
+**Epizod pożyczki** to odcinek od pierwszego zakupu po sprzedaży do następnej sprzedaży, czyli czas, przez który
+wisi pożyczka nakładki. Największe spadki od pierwszego zakupu do najniższego dołka H1 przed sprzedażą:
+
+| Okres | Największy spadek | Epizod |
+| --- | --- | --- |
+| bessa 2022 (od 15.06 do dołka) | 20,9% | 18.08 → 13.09.2022, 23,4k → 18,5k |
+| hossa 11.2022 → 10.2025 | **21,7%** | 01.08 → 24.08.2024, 62,7k → 49,1k (krach 5.08) |
+| po szczycie, 10–12.2025 | 24,4% | 03.11.2025 → 03.01.2026, 106,6k → 80,6k |
+
+**W tych latach nie było spadku o 50%, nawet o 25%.** Najniższy dołek leżał zawsze 0,5–2,7% pod najtańszym zakupem
+epizodu, więc sygnały łapały okolice dna.
+
+**Nakładka:** cały kapitał kupiony w dniu startu, dokładki pożyczką na alertach, bez SL. Start pierwszego dnia
+każdego miesiąca od 2022-07 do 2025-06, czyli 36 startów; funding 10,95% rocznie.
+
+| Wariant | Kapitał / HODL do szczytu 6.10.2025 | Do końca 2025 | Likwidacje | Najbliżej likwidacji |
+| --- | --- | --- | --- | --- |
+| do 1,25x, paczka 25% | 1,14 (36 z 36) | 1,08 (32 z 36) | 0 | 73% |
+| do 1,5x, paczka 25% | 1,33 (36 z 36) | 1,20 (34 z 36), najgorzej 0,99 | 0 | 56% |
+| **do 2x, paczka 25%** | **1,67 (36 z 36)**, najgorzej 1,16 | **1,40 (32 z 36)**, najgorzej 0,97 | **0** | **36%** |
+| do 2x, paczka 10% | 1,37 | 1,22 | 0 | 42% |
+
+TP +5/+10/+20% w niczym nie poprawia wariantu 2x z paczką 25% na BTC. W najgorszym momencie od likwidacji dzieliło
+jeszcze 36% spadku.
+
+**Zastrzeżenie: to jedna hossa.** Na Binance 2018–2026 (część 3.29: 29 okien, w tym bessa 2018, COVID 03.2020 i
+krach 05.2021 o −55%) ten sam wariant 2x bez SL dał 0,80–0,92 wobec HODL i do 6 likwidacji. Wariant 2x działa, dopóki
+nie trafi się spadek rzędu 40–50% od cen dokładek. W latach 2022–2025 taki spadek nie wystąpił, ale przed 2022 tak.
+
+### 3.31 Ręczny backtest 13.06–1.11.2022: jak sprzedawać (2026-12-14)
+
+`scripts/accumulation/manual_2022_exits.py`. Właściciel ręcznie zaznaczył poziomy kupna i sprzedaży z tego okresu.
+Skrypt odtwarza je z różnymi regułami wyjścia:
+
+- około 20 zakupów i 20 sprzedaży, daty ±dzień, kwoty sprzedaży często szacowane;
+- wejście: drabinka 10% / 25% / 50% kapitału, czwarty zakup za resztę, reset po sprzedaży;
+- kapitał 1000 USD, lewar 1x, bez opłat, wycena po zamknięciach CRYPTO:BTCUSD.
+
+Okres był boczny: BTC od 22,5k do 20,5k, z dołkiem 17,6k i szczytem 25k.
+
+| Reguła wyjścia | Kapitał 1.11 | Wobec HODL od 13.06 | Wobec HODL od 18k |
+| --- | --- | --- | --- |
+| wszystko sprzedawalne, 25–100% na alert | 1329–1351 | 1,46–1,48 | 1,17–1,19 |
+| notatki właściciela (kwoty sprzedaży odczytane) | 1332 | 1,46 | 1,17 |
+| core 20 / 30 / 50 / 70% kapitału, 100% nadwyżki | 1332 / 1315 / 1278 / 1231 | 1,46 / 1,44 / 1,40 / 1,35 | 1,17 / 1,16 / 1,12 / 1,08 |
+| sprzedaż maks. 25–75% dokładek | 1133–1211 | 1,24–1,33 | 1,00–1,06 |
+| HODL od 13.06 (22 458) | 912 | — | — |
+
+**Kolejność reguł wynika z rynku bocznego: im więcej się sprzedaje na alertach, tym lepiej.** Prawie cała przewaga
+nad HODL od 13.06 pochodzi z wejścia 85% kapitału przy 18k. Wobec HODL kupionego po tej samej cenie zostaje +0…+19%.
+
+W trendzie wzrostowym kolejność się odwraca: tam wygrywa trzymanie BTC (3.30). Alert 14.08 przy 24,5k, który
+właściciel pominął, dawał +1% przy sprzedaży 25–50% na alert.
+
+**Zysk do skarbca.** Wariant: część zrealizowanego zysku (cena sprzedaży minus średni koszt) idzie na spot
+kupowany przy następnym alercie kupna i nigdy nie sprzedawany. W tym kwartale kosztuje to 1–3 pp: 50% zysku daje −1,7 pp
+przy „wszystko, 50% na alert” i −1,3 pp przy „core 30%”. Pozwala za to w okresie bocznym zebrać około 0,006 BTC na
+każde 1000 USD, czyli około 13% sztuk HODL. Zakup przy następnym alercie kupna wypada o około 0,5 pp lepiej niż od razu
+po cenie sprzedaży.
+
+Wybrany kompromis: core 30%, nadwyżka sprzedawana na alertach, 50% zysku do skarbca.
+- W tym kwartale wynik to +30,2%, o 3,5 pp mniej niż najlepszy wariant.
+- W hossie strategia nie zostaje bez BTC.
+- Rdzeń rośnie z każdym zyskiem.
+
+### 3.32 Ręczny backtest I kw. 2023 (trend) i trzy modele konta (2026-12-14)
+
+Skrypt: `scripts/accumulation/manual_quarters.py`.
+
+**Dane:**
+- Poziomy, które właściciel zaznaczył ręcznie od 29.12.2022 (pierwszy sygnał kupna, 16,5k) do 31.03.2023 (28,5k).
+- Dla porównania alerty bota H8 z tych samych dat.
+- Kwartał 2022 z części 3.31.
+
+Kwot sprzedaży właściciel nie podał, dlatego reguły wyjścia liczone są w siatce. HODL to zakup przy pierwszym
+sygnale.
+
+**Trzy modele konta:**
+
+| Model | Jak działa |
+| --- | --- |
+| drabinka 1x | Zakupy 10 / 25 / 50% / reszta, core i sprzedaż jak w 3.31. |
+| drabinka + lewar | To samo, ale gdy gotówka się skończy, każdy następny alert kupna dokłada 30% kapitału pożyczką, do 2x. Sprzedaż najpierw spłaca pożyczkę. |
+| HODL + nakładka | Cały kapitał w BTC przy pierwszym sygnale. Każdy następny zakup to paczka 30% pożyczką. Sprzedaż spłaca tylko pożyczkę (jak w 3.29). |
+
+**Kapitał / HODL** (pierwsze dwie kolumny to poziomy zaznaczone przez właściciela):
+
+| Model | 2022, boczny | I kw. 2023, trend | I kw. 2023, alerty bota |
+| --- | --- | --- | --- |
+| HODL od pierwszego sygnału | +13,8% | +72,6% | +72,4% |
+| drabinka 1x, core 0–30% | 1,13–1,18 | **0,65–0,72** | 0,74–0,76 |
+| drabinka + 30% na alert do 2x | 1,15–1,19 | 0,67–0,81 | 0,88–0,91 |
+| HODL + nakładka do 1,25x / 1,5x / 2x | 1,10 / 1,20 / 1,29 | **1,02 / 1,04 / 1,08** | 1,05 / 1,12 / 1,22 |
+
+**Wnioski:**
+- **W trendzie drabinka 1x przegrywa z HODL o 30%.** W styczniu cena wzrosła o 40%, a na koncie było tylko 10% w BTC:
+  po pierwszym zakupie przyszły same alerty sprzedaży. Core 30% pomaga niewiele, bo jest podłogą przy sprzedaży,
+  a nie zakupem.
+- **Lewar po wyczerpaniu drabinki poprawia wynik:**
+  - kwartał 2022: +1,5–2,3 pp;
+  - I kw. 2023, poziomy właściciela: +15 pp (dwie paczki przy 20k i 19,6k w panice SVB);
+  - I kw. 2023, alerty bota: +24–27 pp.
+
+  Mimo to w trendzie zostaje poniżej HODL.
+- **HODL + nakładka to jedyny model, który pobił HODL w obu kwartałach.** W kwartale bocznym 2022 wersja do 2x pobiła
+  też najlepszą drabinkę (+46,9% wobec +33,8%).
+- Koszt tego modelu: w bessie traci tyle co HODL, bo nie ma gotówki w odwodzie. Sygnał kupna w bessie może też
+  przyjść daleko nad dnem.
+- Drabinka chroni kapitał w dolarach, a nakładka służy celowi „pokonać HODL”.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1074,6 +1321,11 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| HODL + nakładka (3.29) | `… -Dexec.mainClass=pl.tradeengine.backtest.OverlayBacktest` (oraz `-Dexec.args=tp`) |
+| TAO: plan pieniężny (3.28) | `… -Dexec.mainClass=pl.tradeengine.backtest.TaoPlanBacktest` |
+| TAO: siatka i wysokości chmur (3.27) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest -Dexec.args="tao"` (oraz `tao sell`, `tao wide …`) |
+| Szybkość spadku (3.26) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationCrashSpeedBacktest` |
+| Zakup ×2 po dywergencji H4 (3.25) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationDivergenceBacktest`, Pine: `AccumulationDivergencePineExport` |
 | Siatka z kontekstem H1 (3.24) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationH1BiasGridBacktest` |
 | Alerty na interwałach masterminda (3.23) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMastermindTimeframesBacktest` |
 | Miesięczne optima progów (3.22) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationMonthlyOptimaBacktest`, potem `AccumulationMonthlyOptimaPineExport` |

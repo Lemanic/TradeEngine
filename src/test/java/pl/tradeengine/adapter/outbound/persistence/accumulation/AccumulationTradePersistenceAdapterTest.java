@@ -35,6 +35,7 @@ class AccumulationTradePersistenceAdapterTest {
         assertThat(saved.id()).isNotNull();
         assertThat(adapter.findBySymbol("BTCUSD")).singleElement().satisfies(t -> {
             assertThat(t.id()).isEqualTo(saved.id());
+            assertThat(t.variant()).isEqualTo("H8");
             assertThat(t.side()).isEqualTo(AccumulationTrade.Side.BUY);
             assertThat(t.signalTime()).isEqualTo(SIGNAL);
             assertThat(t.cycle()).isEqualTo(14);
@@ -55,7 +56,7 @@ class AccumulationTradePersistenceAdapterTest {
     void keepsASkippedSaleWithItsReasonAndReturnsHistoryOldestFirst() {
         adapter.save(trade(AccumulationTrade.Side.SELL, SIGNAL.plusSeconds(600), false, "nic ponad core", "0", "0"));
         adapter.save(trade(AccumulationTrade.Side.BUY, SIGNAL, true, null, "0.002", "200"));
-        adapter.save(new AccumulationTrade(null, "ETHUSD", AccumulationTrade.Side.BUY, SIGNAL, 1, 1, BigDecimal.TEN, true,
+        adapter.save(new AccumulationTrade(null, "ETHUSD", "H4", AccumulationTrade.Side.BUY, SIGNAL, 1, 1, BigDecimal.TEN, true,
                 null, BigDecimal.ONE, BigDecimal.TEN, -61, -51, -20, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ONE,
                 BigDecimal.ONE, 1, SIGNAL));
 
@@ -67,7 +68,7 @@ class AccumulationTradePersistenceAdapterTest {
 
     private static AccumulationTrade trade(AccumulationTrade.Side side, Instant at, boolean executed, String reason,
                                            String btc, String usd) {
-        return new AccumulationTrade(null, "BTCUSD", side, at, 14, 2, new BigDecimal("97345.1"), executed, reason,
+        return new AccumulationTrade(null, "BTCUSD", "H8", side, at, 14, 2, new BigDecimal("97345.1"), executed, reason,
                 new BigDecimal(btc), new BigDecimal(usd), -63.2, -55.1, -41.0, new BigDecimal("998.0"),
                 new BigDecimal("-120.5"), new BigDecimal("0.0115"), new BigDecimal("0.00575"), 1.12, at.plusSeconds(10));
     }

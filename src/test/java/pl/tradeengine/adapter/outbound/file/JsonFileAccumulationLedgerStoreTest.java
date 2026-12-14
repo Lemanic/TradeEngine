@@ -52,4 +52,17 @@ class JsonFileAccumulationLedgerStoreTest {
         assertThatThrownBy(() -> new JsonFileAccumulationLedgerStore(file).load())
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("usuń plik");
     }
+
+    @Test
+    void aFloorBudgetFileIsNotReadAsAnOverlayAccountNorTheOtherWay() {
+        Path floor = dir.resolve("floor.json");
+        new JsonFileAccumulationLedgerStore(floor).save(State.start(500, Instant.parse("2026-12-12T00:00:00Z")));
+        Path overlay = dir.resolve("overlay.json");
+        new JsonFileOverlayLedgerStore(overlay).save(pl.tradeengine.domain.accumulation.OverlayLedger.State.start(1000, 150,
+                Instant.parse("2026-12-14T00:00:00Z")));
+
+        assertThatThrownBy(() -> new JsonFileOverlayLedgerStore(floor).load()).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new JsonFileAccumulationLedgerStore(overlay).load()).isInstanceOf(IllegalStateException.class);
+        assertThat(new JsonFileOverlayLedgerStore(overlay).load()).isPresent();
+    }
 }
