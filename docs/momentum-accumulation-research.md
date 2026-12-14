@@ -1064,6 +1064,41 @@ najgorsze okno (0,845 / 0,800) i więcej zdarzeń do obserwacji (≈ 14 / 10 dok
 szczycie każdej M5 po ostatnim zakupie (w backtestcie H1) — odrobinę częściej. Porównanie z HODL wprost w wiadomościach
 („konto/HODL”) i w tabeli (`core_btc_after` = sztuki HODL).
 
+### 3.30 BTC H8: spadki od pierwszego zakupu i rdzeń 1x + dokładki do 2x w latach 2022–2025 (2026-12-14)
+
+`OverlayBullDrawdownBacktest`, `output/overlay_bull_drawdown.txt`. Dane jak w siatce: CRYPTO:BTCUSD M5, symulacja od
+2022-06-15. Para H8: kupno H8>M10>M5 −50/−50, sprzedaż H12>M10>M5 +50/+40. Pytanie brzmiało: czy w hossie cena
+spadła kiedyś o 50% od pierwszego alertu?
+
+**Epizod pożyczki** to odcinek od pierwszego zakupu po sprzedaży do następnej sprzedaży, czyli czas, przez który
+wisi pożyczka nakładki. Największe spadki od pierwszego zakupu do najniższego dołka H1 przed sprzedażą:
+
+| Okres | Największy spadek | Epizod |
+| --- | --- | --- |
+| bessa 2022 (od 15.06 do dołka) | 20,9% | 18.08 → 13.09.2022, 23,4k → 18,5k |
+| hossa 11.2022 → 10.2025 | **21,7%** | 01.08 → 24.08.2024, 62,7k → 49,1k (krach 5.08) |
+| po szczycie, 10–12.2025 | 24,4% | 03.11.2025 → 03.01.2026, 106,6k → 80,6k |
+
+**W tych latach nie było spadku o 50%, nawet o 25%.** Najniższy dołek leżał zawsze 0,5–2,7% pod najtańszym zakupem
+epizodu, więc sygnały łapały okolice dna.
+
+**Nakładka:** cały kapitał kupiony w dniu startu, dokładki pożyczką na alertach, bez SL. Start pierwszego dnia
+każdego miesiąca od 2022-07 do 2025-06, czyli 36 startów; funding 10,95% rocznie.
+
+| Wariant | Kapitał / HODL do szczytu 6.10.2025 | Do końca 2025 | Likwidacje | Najbliżej likwidacji |
+| --- | --- | --- | --- | --- |
+| do 1,25x, paczka 25% | 1,14 (36 z 36) | 1,08 (32 z 36) | 0 | 73% |
+| do 1,5x, paczka 25% | 1,33 (36 z 36) | 1,20 (34 z 36), najgorzej 0,99 | 0 | 56% |
+| **do 2x, paczka 25%** | **1,67 (36 z 36)**, najgorzej 1,16 | **1,40 (32 z 36)**, najgorzej 0,97 | **0** | **36%** |
+| do 2x, paczka 10% | 1,37 | 1,22 | 0 | 42% |
+
+TP +5/+10/+20% w niczym nie poprawia wariantu 2x z paczką 25% na BTC. W najgorszym momencie od likwidacji dzieliło
+jeszcze 36% spadku.
+
+**Zastrzeżenie: to jedna hossa.** Na Binance 2018–2026 (część 3.29: 29 okien, w tym bessa 2018, COVID 03.2020 i
+krach 05.2021 o −55%) ten sam wariant 2x bez SL dał 0,80–0,92 wobec HODL i do 6 likwidacji. Wariant 2x działa, dopóki
+nie trafi się spadek rzędu 40–50% od cen dokładek. W latach 2022–2025 taki spadek nie wystąpił, ale przed 2022 tak.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
