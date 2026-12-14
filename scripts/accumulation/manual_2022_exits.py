@@ -102,3 +102,37 @@ rows.sort(key=lambda r:-r[1])
 print(f"{'strategia':52s} | kapitał 1.11 | wynik | BTC  | gotówka | 'w BTC' vs HODL13 | vs HODL18 | VI    VII   VIII  IX    X (koniec mies.)")
 for n,eq,b,c,inbtc,nb,ns,mon in rows:
     print(f"{n:52s} | {eq:7.0f} | {eq/START*100-100:+5.1f}% | {b*END_PRICE/eq*100:3.0f}% | {c:6.0f} | {eq/(hold13*END_PRICE):.3f} | {eq/(hold18*END_PRICE):.3f} | "+"  ".join(f"{m:5.0f}" for m in mon))
+
+# Part 2: part of every realised profit goes into spot that is never sold ("skarbiec"), bought at the next buy alert
+# (or at once, at the sale price). Trading part: core c% of trading equity, chunk of the surplus per sell alert.
+def run_skim(core, chunk, skim, when, upto=None):
+    cash, btc, avg, vault, pend = START, 0.0, 0.0, 0.0, 0.0
+    k = 0; last = None
+    for d,t,p,_,note in E:
+        if note=="pominięty": continue
+        if upto and d[:2] > upto: break
+        if t=="B":
+            if last=="S": k=0
+            if pend>0: vault += pend/p; pend = 0
+            eq = cash+btc*p
+            usd = cash if LADDER[min(k,3)]>=1 else min(cash, LADDER[min(k,3)]*eq)
+            if usd>1: avg=(avg*btc+usd)/(btc+usd/p); btc+=usd/p; cash-=usd
+            k+=1
+        else:
+            eq = cash+btc*p
+            q = min(btc, max(0, btc-core*eq/p)*chunk)
+            if q*p>1:
+                prof = max(0, q*(p-avg)); btc-=q; cash+=q*p
+                if prof>0 and skim>0:
+                    cash -= skim*prof
+                    if when=="now": vault += skim*prof/p
+                    else: pend += skim*prof
+        last=t
+    return cash+pend, btc, vault
+
+print("\n── zysk do skarbca (spot, nigdy niesprzedawany) ──")
+for core,chunk,lab in [(0,.5,"wszystko, 50% na alert"),(.3,1,"core 30%, 100% nadwyżki"),(.3,.5,"core 30%, 50% nadwyżki")]:
+    for skim,when in [(0,"next"),(.25,"next"),(.5,"next"),(1,"next"),(.5,"now")]:
+        c,b,v = run_skim(core,chunk,skim,when)
+        eq = c+(b+v)*END_PRICE
+        print(f"{lab:26s} {int(skim*100):3d}% zysku → spot {'od razu' if when=='now' else 'przy następnym buy':18s} | {eq:5.0f} | {eq/START*100-100:+5.1f}% | BTC {(b+v)*END_PRICE/eq*100:3.0f}% | skarbiec {v:.4f} BTC")

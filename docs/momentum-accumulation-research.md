@@ -1124,6 +1124,17 @@ nad HODL od 13.06 pochodzi z wejścia 85% kapitału przy 18k. Wobec HODL kupione
 W trendzie wzrostowym kolejność się odwraca: tam wygrywa trzymanie BTC (3.30). Alert 14.08 przy 24,5k, który
 właściciel pominął, dawał +1% przy sprzedaży 25–50% na alert.
 
+**Zysk do skarbca.** Wariant: część zrealizowanego zysku (cena sprzedaży minus średni koszt) idzie na spot
+kupowany przy następnym alercie kupna i nigdy nie sprzedawany. W tym kwartale kosztuje to 1–3 pp: 50% zysku daje −1,7 pp
+przy „wszystko, 50% na alert” i −1,3 pp przy „core 30%”. Pozwala za to w okresie bocznym zebrać około 0,006 BTC na
+każde 1000 USD, czyli około 13% sztuk HODL. Zakup przy następnym alercie kupna wypada o około 0,5 pp lepiej niż od razu
+po cenie sprzedaży.
+
+Wybrany kompromis: core 30%, nadwyżka sprzedawana na alertach, 50% zysku do skarbca.
+- W tym kwartale wynik to +30,2%, o 3,5 pp mniej niż najlepszy wariant.
+- W hossie strategia nie zostaje bez BTC.
+- Rdzeń rośnie z każdym zyskiem.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
