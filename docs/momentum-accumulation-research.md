@@ -1135,6 +1135,51 @@ Wybrany kompromis: core 30%, nadwyżka sprzedawana na alertach, 50% zysku do ska
 - W hossie strategia nie zostaje bez BTC.
 - Rdzeń rośnie z każdym zyskiem.
 
+### 3.32 Ręczny backtest I kw. 2023 (trend) i trzy modele konta (2026-12-14)
+
+Skrypt: `scripts/accumulation/manual_quarters.py`.
+
+**Dane:**
+- Poziomy, które właściciel zaznaczył ręcznie od 29.12.2022 (pierwszy sygnał kupna, 16,5k) do 31.03.2023 (28,5k).
+- Dla porównania alerty bota H8 z tych samych dat.
+- Kwartał 2022 z części 3.31.
+
+Kwot sprzedaży właściciel nie podał, dlatego reguły wyjścia liczone są w siatce. HODL to zakup przy pierwszym
+sygnale.
+
+**Trzy modele konta:**
+
+| Model | Jak działa |
+| --- | --- |
+| drabinka 1x | Zakupy 10 / 25 / 50% / reszta, core i sprzedaż jak w 3.31. |
+| drabinka + lewar | To samo, ale gdy gotówka się skończy, każdy następny alert kupna dokłada 30% kapitału pożyczką, do 2x. Sprzedaż najpierw spłaca pożyczkę. |
+| HODL + nakładka | Cały kapitał w BTC przy pierwszym sygnale. Każdy następny zakup to paczka 30% pożyczką. Sprzedaż spłaca tylko pożyczkę (jak w 3.29). |
+
+**Kapitał / HODL** (pierwsze dwie kolumny to poziomy zaznaczone przez właściciela):
+
+| Model | 2022, boczny | I kw. 2023, trend | I kw. 2023, alerty bota |
+| --- | --- | --- | --- |
+| HODL od pierwszego sygnału | +13,8% | +72,6% | +72,4% |
+| drabinka 1x, core 0–30% | 1,13–1,18 | **0,65–0,72** | 0,74–0,76 |
+| drabinka + 30% na alert do 2x | 1,15–1,19 | 0,67–0,81 | 0,88–0,91 |
+| HODL + nakładka do 1,25x / 1,5x / 2x | 1,10 / 1,20 / 1,29 | **1,02 / 1,04 / 1,08** | 1,05 / 1,12 / 1,22 |
+
+**Wnioski:**
+- **W trendzie drabinka 1x przegrywa z HODL o 30%.** W styczniu cena wzrosła o 40%, a na koncie było tylko 10% w BTC:
+  po pierwszym zakupie przyszły same alerty sprzedaży. Core 30% pomaga niewiele, bo jest podłogą przy sprzedaży,
+  a nie zakupem.
+- **Lewar po wyczerpaniu drabinki poprawia wynik:**
+  - kwartał 2022: +1,5–2,3 pp;
+  - I kw. 2023, poziomy właściciela: +15 pp (dwie paczki przy 20k i 19,6k w panice SVB);
+  - I kw. 2023, alerty bota: +24–27 pp.
+
+  Mimo to w trendzie zostaje poniżej HODL.
+- **HODL + nakładka to jedyny model, który pobił HODL w obu kwartałach.** W kwartale bocznym 2022 wersja do 2x pobiła
+  też najlepszą drabinkę (+46,9% wobec +33,8%).
+- Koszt tego modelu: w bessie traci tyle co HODL, bo nie ma gotówki w odwodzie. Sygnał kupna w bessie może też
+  przyjść daleko nad dnem.
+- Drabinka chroni kapitał w dolarach, a nakładka służy celowi „pokonać HODL”.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
