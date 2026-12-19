@@ -10,7 +10,7 @@ import java.util.List;
 
 /**
  * Pozycje subkonta z publicznego {@code clearinghouseState} — bez klucza, adres w treści zapytania.
- * Waży 2 w limicie 1200/min, więc odczyt co 30 s nie ma znaczenia dla limitów świec.
+ * Waży 2 w limicie 1200/min: odczyt co 5 s to 24 na minutę, obok 900 zarezerwowanych dla świec.
  *
  * <p>Tylko główna giełda perpów: rynki HIP-3 ({@code xyz:…}) wymagają parametru {@code dex} i nie są
  * tu czytane — na subkoncie z parą ETH/BTC ich nie ma.

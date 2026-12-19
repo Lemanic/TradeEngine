@@ -1,0 +1,169 @@
+{
+ "key": "0x1111111111111111111111111111111111111111111111111111111111111111",
+ "address": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+ "cases": [
+  {
+   "name": "limitBuyGtc",
+   "action": {
+    "type": "order",
+    "orders": [
+     {
+      "a": 4,
+      "b": true,
+      "p": "1000.5",
+      "s": "0.1285",
+      "r": false,
+      "t": {
+       "limit": {
+        "tif": "Gtc"
+       }
+      }
+     }
+    ],
+    "grouping": "na"
+   },
+   "vault": null,
+   "nonce": 1797714000000,
+   "mainnet": false,
+   "msgpack": "83a474797065a56f72646572a66f72646572739186a16104a162c3a170a6313030302e35a173a6302e31323835a172c2a17481a56c696d697481a3746966a3477463a867726f7570696e67a26e61",
+   "hash": "dd12ed013e9b5a9379008d3c6ac34b36c81d3b9854a955d75e497caff29bbe37",
+   "sig": {
+    "r": "0x3423e2172ccee5857432562806e5e9b86e2d779464c6223743b8c0fa61c23ba",
+    "s": "0x1187207eb9c847f841486fc5ed80f48f5df19da2f58ba326ab49528d2d0dca14",
+    "v": 28
+   }
+  },
+  {
+   "name": "closePairIocReduceOnly",
+   "action": {
+    "type": "order",
+    "orders": [
+     {
+      "a": 3,
+      "b": true,
+      "p": "48615",
+      "s": "0.00431",
+      "r": true,
+      "t": {
+       "limit": {
+        "tif": "Ioc"
+       }
+      },
+      "c": "0x00000000000000000000000000000001"
+     },
+     {
+      "a": 4,
+      "b": false,
+      "p": "1478.7",
+      "s": "0.1285",
+      "r": true,
+      "t": {
+       "limit": {
+        "tif": "Ioc"
+       }
+      }
+     }
+    ],
+    "grouping": "na"
+   },
+   "vault": null,
+   "nonce": 1797714000001,
+   "mainnet": true,
+   "msgpack": "83a474797065a56f72646572a66f72646572739287a16103a162c3a170a53438363135a173a7302e3030343331a172c3a17481a56c696d697481a3746966a3496f63a163d9223078303030303030303030303030303030303030303030303030303030303030303186a16104a162c2a170a6313437382e37a173a6302e31323835a172c3a17481a56c696d697481a3746966a3496f63a867726f7570696e67a26e61",
+   "hash": "74a454afb5af9540849f54e487afc7e0cabcdee814a229c6e61f11e9575e8d35",
+   "sig": {
+    "r": "0xf4133fc384a9ba9f280a2061352a4c4ab54924b3a64a5bda04e396fbdf57ece1",
+    "s": "0x20542cdb64140922cb487b035d65cc461eb073ae76cf4fee70b0da8359fcc76e",
+    "v": 28
+   }
+  },
+  {
+   "name": "closePairOnSubaccount",
+   "action": {
+    "type": "order",
+    "orders": [
+     {
+      "a": 3,
+      "b": true,
+      "p": "48615",
+      "s": "0.00431",
+      "r": true,
+      "t": {
+       "limit": {
+        "tif": "Ioc"
+       }
+      },
+      "c": "0x00000000000000000000000000000001"
+     },
+     {
+      "a": 4,
+      "b": false,
+      "p": "1478.7",
+      "s": "0.1285",
+      "r": true,
+      "t": {
+       "limit": {
+        "tif": "Ioc"
+       }
+      }
+     }
+    ],
+    "grouping": "na"
+   },
+   "vault": "0xabababababababababababababababababababab",
+   "nonce": 1797714000002,
+   "mainnet": true,
+   "msgpack": "83a474797065a56f72646572a66f72646572739287a16103a162c3a170a53438363135a173a7302e3030343331a172c3a17481a56c696d697481a3746966a3496f63a163d9223078303030303030303030303030303030303030303030303030303030303030303186a16104a162c2a170a6313437382e37a173a6302e31323835a172c3a17481a56c696d697481a3746966a3496f63a867726f7570696e67a26e61",
+   "hash": "1add79a4f4e34cc157f2b028746a586f72b94411ef8d5ae27eef2392941eb66c",
+   "sig": {
+    "r": "0x28e1cc59a5537fbb23889d59ab606881b7775f94ab959355a97ad7fbd3f352a3",
+    "s": "0x51473d4bea4dbc34c849d43c04c4b0d7d1e1dbae3db01c7936e683fb369d735",
+    "v": 27
+   }
+  },
+  {
+   "name": "cancel",
+   "action": {
+    "type": "cancel",
+    "cancels": [
+     {
+      "a": 4,
+      "o": 47280012345
+     }
+    ]
+   },
+   "vault": null,
+   "nonce": 1797714000003,
+   "mainnet": false,
+   "msgpack": "82a474797065a663616e63656ca763616e63656c739182a16104a16fcf0000000b021bbc39",
+   "hash": "cab41dad19c75b0de209ad574b8d78e0040811614b8affe7aafbf207e9f96467",
+   "sig": {
+    "r": "0xe9335f304ac5ad99b8e2a88558a198cb8013bd1b6c0c7c7200cde7c0442ec29",
+    "s": "0x67fdc79fdc5ec7a5bfac7d874427a54a5af2f920320af4233a186383230428e0",
+    "v": 27
+   }
+  },
+  {
+   "name": "cancelSmallOid",
+   "action": {
+    "type": "cancel",
+    "cancels": [
+     {
+      "a": 0,
+      "o": 200
+     }
+    ]
+   },
+   "vault": null,
+   "nonce": 0,
+   "mainnet": true,
+   "msgpack": "82a474797065a663616e63656ca763616e63656c739182a16100a16fccc8",
+   "hash": "7ec60b53442390b532b245cd58b02c02a1062801412dee1c700ae063b5cc06a7",
+   "sig": {
+    "r": "0x4dfc9978586b45ad76303ed345cf2e07151d356f17dbfc1569e4ef4af8a3cdd0",
+    "s": "0x952df3fc7e6c855c9d95eb2e837704bc54a3d06dc6fd8669afda3c956373869",
+    "v": 27
+   }
+  }
+ ]
+}

@@ -1,5 +1,8 @@
 package pl.tradeengine.adapter.outbound.hyperliquid;
 
+import org.web3j.crypto.ECKeyPair;
+import org.web3j.crypto.Keys;
+
 import java.math.BigInteger;
 import java.util.HexFormat;
 import java.util.Optional;
@@ -50,6 +53,18 @@ public final class AgentKey {
             throw new IllegalArgumentException("PAIR_STOP_AGENT_KEY nie jest poprawnym kluczem secp256k1");
         }
         return Optional.of(new AgentKey(HexFormat.of().parseHex(hex)));
+    }
+
+    /**
+     * Adres portfela API wyliczony z klucza — publiczny, można go logować i porównać z tym, który giełda pokazuje
+     * w More → API (i w {@code extraAgents} konta głównego). Małe litery, z {@code 0x}.
+     */
+    public String address() {
+        return "0x" + Keys.getAddress(keyPair().getPublicKey());
+    }
+
+    ECKeyPair keyPair() {
+        return ECKeyPair.create(bytes);
     }
 
     /** Kopia, żeby nikt nie podmienił klucza w miejscu. */

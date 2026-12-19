@@ -75,4 +75,44 @@ class PairStopConfigTest {
         runner.withPropertyValues("pair-stop.agent-key=0x" + "11".repeat(32)).run(context ->
                 assertThat(context.getBean(PairStopProperties.class).getAgentKey()).isEqualTo("0x" + "11".repeat(32)));
     }
+
+    @Test
+    void autoCloseWithoutAnAgentKeyFailsTheStart() {
+        runner.withPropertyValues("pair-stop.enabled=true", "market-data.hyperliquid.enabled=true",
+                "pair-stop.auto-close=true", "pair-stop.address=0x" + "ab".repeat(20)).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("PAIR_STOP_AGENT_KEY");
+        });
+    }
+
+    @Test
+    void autoCloseWithAMalformedKeyFailsTheStart() {
+        runner.withPropertyValues("pair-stop.enabled=true", "market-data.hyperliquid.enabled=true",
+                "pair-stop.auto-close=true", "pair-stop.address=0x" + "ab".repeat(20),
+                "pair-stop.agent-key=0x1234").run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void autoCloseWithoutAnAddressFailsTheStart() {
+        runner.withPropertyValues("pair-stop.enabled=true", "market-data.hyperliquid.enabled=true",
+                "pair-stop.auto-close=true", "pair-stop.agent-key=0x" + "11".repeat(32)).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("PAIR_STOP_ADDRESS");
+        });
+    }
+
+    @Test
+    void autoCloseWithKeyAndAddressStarts() {
+        runner.withPropertyValues("pair-stop.enabled=true", "market-data.hyperliquid.enabled=true",
+                "pair-stop.auto-close=true", "pair-stop.address=0x" + "ab".repeat(20),
+                "pair-stop.agent-key=0x" + "11".repeat(32)).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(PairStopService.class);
+        });
+    }
+
+    @Test
+    void autoCloseIsOffByDefault() {
+        runner.run(context -> assertThat(context.getBean(PairStopProperties.class).isAutoClose()).isFalse());
+    }
 }

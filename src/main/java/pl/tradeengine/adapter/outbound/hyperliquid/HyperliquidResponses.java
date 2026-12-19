@@ -29,6 +29,15 @@ public final class HyperliquidResponses {
      */
     public record Position(String coin, BigDecimal szi, BigDecimal entryPx, BigDecimal unrealizedPnl) {}
 
+    /**
+     * Słownik rynków perp. <b>Indeks w {@code universe} to numer rynku w zleceniu</b> ({@code "a"}) — i jest inny na
+     * testnecie niż na mainnecie (BTC 3 i 0, ETH 4 i 1, sprawdzone 2026-12-19), więc zawsze czytany, nigdy wpisany.
+     * {@code szDecimals} ogranicza miejsca po przecinku wielkości zlecenia, a pośrednio ceny ({@code 6 − szDecimals}).
+     */
+    public record PerpMeta(List<PerpAsset> universe) {}
+
+    public record PerpAsset(String name, Integer szDecimals, Integer maxLeverage, Boolean isDelisted) {}
+
     /** Spot balances. {@code total} includes amounts held against open orders. */
     public record SpotClearinghouseState(List<SpotBalance> balances) {}
 

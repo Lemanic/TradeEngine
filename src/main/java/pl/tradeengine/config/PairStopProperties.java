@@ -4,6 +4,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 
 /**
@@ -32,8 +33,27 @@ public class PairStopProperties {
      */
     private String agentKey = "";
 
-    /** Co ile odczytywać pozycje subkonta (waga 2 z 1200/min). */
-    private Duration refreshInterval = Duration.ofSeconds(30);
+    /**
+     * Etap 1: po wyzwoleniu aplikacja sama zamyka obie nogi (IOC reduce-only). Wymaga {@code agent-key} — bez niego
+     * albo ze złym start się przerywa, bo stop, który ma zamknąć parę i nie może, nie może wyglądać na włączony.
+     */
+    private boolean autoClose = false;
+
+    /** Granica ceny zamknięcia od środka księgi: 0.01 = 1%. Szerzej — pewniejsze wykonanie, gorsza cena. */
+    private BigDecimal closeSlippage = new BigDecimal("0.01");
+
+    /**
+     * Czy {@code address} to subkonto konta, które zatwierdziło agenta (wtedy zlecenia idą z {@code vaultAddress}).
+     * {@code false} tylko gdy para stoi na samym koncie agenta — tak testujemy na testnecie, gdzie subkonta nie ma.
+     */
+    private boolean subaccount = true;
+
+    /**
+     * Co ile odczytywać pozycje subkonta (waga 2 z 1200/min, czyli 24/min przy 5 s). Między odczytami stop liczy na
+     * poprzednich wielkościach nóg — test na testnecie 2026-12-19: dołożony short BTC za 5 900 $ wszedł z od razu
+     * −7 $ (płytka księga), a stop przy 30 s mógł go nie widzieć przez pół minuty. Stąd 5 s.
+     */
+    private Duration refreshInterval = Duration.ofSeconds(5);
 
     /** Cena starsza niż to nie liczy wyniku — stop nie jest wtedy sprawdzany, a po chwili przychodzi ostrzeżenie. */
     private Duration maxPriceAge = Duration.ofSeconds(60);

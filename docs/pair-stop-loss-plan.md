@@ -223,5 +223,23 @@ USDC na spocie jest zabezpieczeniem perpów: nie trzeba go przelewać, a `margin
 tylko zajęty margin, nie kapitał. Pozycje w `clearinghouseState` mają ten sam kształt (sprawdzone na shorcie
 BTC, cross 20x), więc odczyt nóg działa bez zmian. Ceny testnetu są inne niż na mainnecie (BTC ~46 300), więc
 test na testnecie potrzebuje cen z testnetu, a nie ze strumienia świec.
+
+**Etap 1 — podpisywanie działa (2026-12-19).** `HyperliquidSigner` (EIP-712 przez web3j, własny msgpack w
+`HyperliquidMsgpack`) daje podpisy identyczne z oficjalnym SDK co do bajta (`HyperliquidSignerTest`, wektory z
+`src/test/resources/hyperliquid/signing_vectors.py`). `HyperliquidExchange` składa i anuluje zlecenia. Na
+testnecie, z konta głównego (subkonta na testnecie nie dało się założyć): zlecenie ALO kupna ETH za pół ceny
+przyjęte, widoczne w `openOrders`, anulowane, `openOrders` puste. Numery rynków różnią się między siecią
+testową i główną (BTC 3/0, ETH 4/1), więc zawsze czytane z `meta`. Zamykanie też jest gotowe:
+`HyperliquidPairCloser` zamyka obie nogi jednym wywołaniem (IOC reduce-only, granica środek ± 1% zaokrąglona na
+naszą niekorzyść), sprawdza pozycje i robi jedną drugą próbę. `PairStopService` przy `pair-stop.auto-close`
+wysyła alert „Zamykam parę”, zamyka na osobnym wątku i przysyła raport (zamknięta z wynikiem bez prowizji albo
+„ZAMKNIJ RĘCZNIE” z tym, co zostało). Na produkcji `auto-close: false` (zmienna `PAIR_STOP_AUTO_CLOSE`, bez nowej jarki).
+
+**Test zamknięcia na testnecie (2026-12-19, 22:52).** Stop −0,50 $ wystrzelił przy −7,56 $: tuż przed nim
+dołożony short BTC 0,12646 (ok. 5 900 $) wszedł w płytką księgę testnetu z natychmiastową stratą. Obie nogi
+zamknięte jednym wywołaniem za pierwszą próbą w ok. 1 s (ETH 4 fille, BTC 21), pozycje puste, wynik w raporcie
+−16,62 $ równy `closedPnl` giełdy co do centa, prowizje 2,84 $. Poprawki po teście: odczyt pozycji co 5 s zamiast
+30 s, prowizje w raporcie (z `userFillsByTime` po oid). Zostało: test zamknięcia na testnecie,
+ceny z testnetu w samej aplikacji, test na subkoncie (`vaultAddress`) na mainnecie małą parą, potem włączenie.
 5. Decyzje z [Otwartych pytań](#otwarte-pytania) 2, 3, 6 — przy automatycznym zamykaniu poślizg i prowizje
    przestają być teorią.

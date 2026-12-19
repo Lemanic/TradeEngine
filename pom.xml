@@ -30,6 +30,13 @@
 		<java.version>25</java.version>
 	</properties>
 	<dependencies>
+		<!-- Podpisywanie zleceń Hyperliquid (SL pary, etap 1): secp256k1 + keccak + EIP-712. msgpack akcji jest
+		     własny (HyperliquidMsgpack). Wzorzec: oficjalne SDK w Pythonie, HyperliquidSignerTest co do bajta. -->
+		<dependency>
+			<groupId>org.web3j</groupId>
+			<artifactId>crypto</artifactId>
+			<version>6.2.0</version>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-data-jpa</artifactId>

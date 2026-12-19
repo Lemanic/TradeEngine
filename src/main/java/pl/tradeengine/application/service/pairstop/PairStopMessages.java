@@ -13,6 +13,8 @@ import pl.tradeengine.application.service.pairstop.PairStopService.SetResult;
 import pl.tradeengine.application.service.pairstop.PairStopService.Status;
 import pl.tradeengine.application.service.pairstop.PairStopService.UnknownCoin;
 import pl.tradeengine.application.service.pairstop.PairStopService.WouldTriggerNow;
+import pl.tradeengine.domain.model.pairstop.ClosedLeg;
+import pl.tradeengine.domain.model.pairstop.PairCloseResult;
 import pl.tradeengine.domain.model.pairstop.PairLeg;
 import pl.tradeengine.domain.model.pairstop.PairStop;
 
@@ -45,7 +47,8 @@ public final class PairStopMessages {
                     + "\n   " + legs(created.legs())
                     + "\n   wynik teraz: " + money(created.pnl())
                     + " · do stopu: " + distance(created.pnl(), created.stop().level())
-                    + "\n   Przy stopie przyjdzie alert — aplikacja niczego nie zamyka (etap 0).";
+                    + (created.closes() ? "\n   Przy stopie aplikacja sama zamknie obie nogi."
+                    : "\n   Przy stopie przyjdzie alert — aplikacja niczego nie zamyka (etap 0).");
             case Moved moved -> "🔒 SL pary " + pair(moved.stop()) + " przesunięty: " + money(moved.from())
                     + " → " + money(moved.stop().level())
                     + "\n   wynik teraz: " + money(moved.pnl())
@@ -121,6 +124,54 @@ public final class PairStopMessages {
                 + "\nAplikacja niczego nie zamknęła (etap 0 — tylko alert).";
     }
 
+    /** Etap 1: alert od razu, zanim zamykanie (kilka zapytań do giełdy) się skończy. */
+    public static String triggeredClosing(PairStop stop, List<PairLeg> open, BigDecimal pnl) {
+        return "🛑 SL PARY " + pair(stop) + ": wynik " + money(pnl) + " (stop " + money(stop.level()) + ")"
+                + "\nZamykam parę: " + legs(open);
+    }
+
+    /** Raport po zamykaniu — zawsze mówi, co zostało otwarte, bo to jest to, czym trzeba się zająć. */
+    public static String closed(PairStop stop, PairCloseResult result) {
+        StringBuilder text = new StringBuilder();
+        if (result.fullyClosed()) {
+            text.append("✅ Para ").append(pair(stop)).append(" zamknięta: ").append(closedLegs(result.closed()))
+                    .append("\n   ").append(result(result));
+            if (!result.errors().isEmpty()) {
+                text.append("\n   po drodze: ").append(String.join("; ", result.errors()));
+            }
+            return text.toString();
+        }
+        if (result.remaining() == null) {
+            text.append("⚠️ Para ").append(pair(stop))
+                    .append(": nie mogę sprawdzić, co zostało otwarte — SPRAWDŹ NA GIEŁDZIE.");
+        } else {
+            text.append("❌ Para ").append(pair(stop)).append(" NIE zamknięta — ZAMKNIJ RĘCZNIE: ")
+                    .append(legs(result.remaining()));
+        }
+        text.append("\n   zamknięte: ").append(result.closed().isEmpty() ? "nic" : closedLegs(result.closed()));
+        if (!result.closed().isEmpty()) {
+            text.append("\n   ").append(result(result));
+        }
+        if (!result.errors().isEmpty()) {
+            text.append("\n   błąd: ").append(String.join("; ", result.errors()));
+        }
+        return text.toString();
+    }
+
+    /** Wynik zamkniętej części: z prowizjami, gdy są znane, inaczej uczciwie bez nich. */
+    private static String result(PairCloseResult result) {
+        if (result.fees() == null) {
+            return "wynik ≈ " + money(result.realizedPnl()) + " (bez prowizji — nie udało się ich odczytać)";
+        }
+        return "wynik ≈ " + money(result.realizedPnl()) + " · prowizje " + money(result.fees()).replace("+", "")
+                + " · po prowizjach " + money(result.realizedPnl().subtract(result.fees()));
+    }
+
+    public static String closeFailed(PairStop stop, List<PairLeg> open, String error) {
+        return "❌ Nie udało się zamknąć pary " + pair(stop) + " — ZAMKNIJ RĘCZNIE: " + legs(open)
+                + "\n   błąd: " + error;
+    }
+
     public static String ended(PairStop stop) {
         return "ℹ️ Pozycje " + pair(stop) + " zamknięte poza stopem — SL pary (" + money(stop.level())
                 + ") zakończony.";
@@ -157,6 +208,13 @@ public final class PairStopMessages {
 
     static String legs(List<PairLeg> legs) {
         return legs.stream().map(PairStopMessages::leg).collect(Collectors.joining(" · "));
+    }
+
+    static String closedLegs(List<ClosedLeg> closed) {
+        return closed.stream()
+                .map(leg -> leg.coin() + " " + plain(leg.size().stripTrailingZeros()) + " po "
+                        + plain(leg.averagePrice().stripTrailingZeros()))
+                .collect(Collectors.joining(" · "));
     }
 
     static String leg(PairLeg leg) {

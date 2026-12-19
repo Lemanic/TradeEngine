@@ -20,6 +20,8 @@ import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.Timeframe;
 import pl.tradeengine.domain.model.candle.Candle;
 import pl.tradeengine.domain.model.candle.Market;
+import pl.tradeengine.domain.model.pairstop.ClosedLeg;
+import pl.tradeengine.domain.model.pairstop.PairCloseResult;
 import pl.tradeengine.domain.model.pairstop.PairLeg;
 import pl.tradeengine.domain.model.pairstop.PairStopStatus;
 
@@ -503,5 +505,155 @@ class PairStopServiceTest {
         assertThat(status.stop()).isEmpty();
         assertThat(status.open()).containsExactly(LONG_ETH, SHORT_BTC);
         assertThat(status.pnl()).hasValueSatisfying(pnl -> assertThat(pnl).isEqualByComparingTo("0"));
+    }
+
+    // --- zamykanie (etap 1) ------------------------------------------------------------------------
+
+    private FakePairCloser closer;
+    private final List<Runnable> queued = new java.util.ArrayList<>();
+
+    /** Serwis z zamykaniem; zamykanie czeka w kolejce, póki test go nie puści — jak osobny wątek w aplikacji. */
+    private void withCloser() {
+        closer = new FakePairCloser();
+        service = new PairStopService(repository, positions, publisher, List.of(ETH, BTC, TAO, PEPE), clock,
+                MAX_PRICE_AGE, BLIND_AFTER, Duration.ofSeconds(30), closer, queued::add);
+    }
+
+    private void runQueued() {
+        List<Runnable> now = List.copyOf(queued);
+        queued.clear();
+        now.forEach(Runnable::run);
+    }
+
+    @Test
+    void withACloser_theAlertGoesFirst_thenThePairIsClosed_thenTheReport() {
+        withCloser();
+        closer.answer(legs -> new PairCloseResult(List.of(
+                new ClosedLeg("ETH", new BigDecimal("0.5"), new BigDecimal("1979"), new BigDecimal("-10.5")),
+                new ClosedLeg("BTC", new BigDecimal("0.01"), new BigDecimal("100010"), new BigDecimal("-0.1"))),
+                List.of(), List.of(), new BigDecimal("0.9")));
+        stopAt("-10");
+
+        price(ETH, "1980");
+
+        assertThat(publisher.sent()).singleElement().asString()
+                .startsWith("🛑 SL PARY ETH/BTC: wynik −10 $ (stop −10 $)")
+                .contains("Zamykam parę: long ETH 0,5 · short BTC 0,01")
+                .doesNotContain("Aplikacja niczego nie zamknęła");
+        assertThat(closer.calls()).as("zamykanie nie na wątku świec").isEmpty();
+
+        runQueued();
+
+        assertThat(closer.calls()).containsExactly(List.of(LONG_ETH, SHORT_BTC));
+        assertThat(publisher.sent()).hasSize(2);
+        assertThat(publisher.sent().get(1))
+                .startsWith("✅ Para ETH/BTC zamknięta: ETH 0,5 po 1979 · BTC 0,01 po 100010")
+                .contains("wynik ≈ −10,60 $ · prowizje 0,90 $ · po prowizjach −11,50 $");
+        assertThat(repository.row(1).status()).isEqualTo(PairStopStatus.TRIGGERED);
+    }
+
+    @Test
+    void withACloser_creatingTheStopSaysItWillClose() {
+        withCloser();
+        Created created = stopAt("-10");
+
+        assertThat(created.closes()).isTrue();
+        assertThat(PairStopMessages.reply(created)).contains("aplikacja sama zamknie obie nogi")
+                .doesNotContain("niczego nie zamyka");
+    }
+
+    @Test
+    void withoutACloser_creatingTheStopSaysAlertOnly() {
+        Created created = stopAt("-10");
+
+        assertThat(created.closes()).isFalse();
+        assertThat(PairStopMessages.reply(created)).contains("aplikacja niczego nie zamyka");
+    }
+
+    @Test
+    void withACloser_itClosesOnce_evenIfPricesKeepFalling() {
+        withCloser();
+        stopAt("-10");
+
+        price(ETH, "1980");
+        price(ETH, "1970");
+        price(BTC, "101000");
+        runQueued();
+
+        assertThat(closer.calls()).hasSize(1);
+    }
+
+    @Test
+    void aLegLeftOpenIsReportedAsCloseByHand() {
+        withCloser();
+        PairLeg rest = new PairLeg("ETH", new BigDecimal("0.2"), new BigDecimal("2000"));
+        closer.answer(legs -> new PairCloseResult(List.of(
+                new ClosedLeg("BTC", new BigDecimal("0.01"), new BigDecimal("100010"), new BigDecimal("-0.1"))),
+                List.of(rest), List.of("ETH: Order could not immediately match against any resting orders.")));
+        stopAt("-10");
+
+        price(ETH, "1980");
+        runQueued();
+
+        assertThat(publisher.sent().get(1))
+                .startsWith("❌ Para ETH/BTC NIE zamknięta — ZAMKNIJ RĘCZNIE: long ETH 0,2")
+                .contains("zamknięte: BTC 0,01 po 100010")
+                .contains("błąd: ETH: Order could not immediately match")
+                .contains("wynik ≈ −0,10 $ (bez prowizji — nie udało się ich odczytać)");
+    }
+
+    @Test
+    void unknownStateAfterClosingSaysCheckTheExchange() {
+        withCloser();
+        closer.answer(legs -> new PairCloseResult(List.of(), null, List.of("odczyt pozycji po zamknieciu: timeout")));
+        stopAt("-10");
+
+        price(ETH, "1980");
+        runQueued();
+
+        assertThat(publisher.sent().get(1)).contains("SPRAWDŹ NA GIEŁDZIE").contains("zamknięte: nic");
+    }
+
+    @Test
+    void aCloserThatThrowsStillEndsWithAMessage() {
+        withCloser();
+        closer.failWith(new IllegalStateException("Hyperliquid nieosiagalny"));
+        stopAt("-10");
+
+        price(ETH, "1980");
+        runQueued();
+
+        assertThat(publisher.sent()).hasSize(2);
+        assertThat(publisher.sent().get(1))
+                .startsWith("❌ Nie udało się zamknąć pary ETH/BTC — ZAMKNIJ RĘCZNIE: long ETH 0,5 · short BTC 0,01")
+                .contains("Hyperliquid nieosiagalny");
+    }
+
+    @Test
+    void anExecutorThatRefusesStillEndsWithAMessage() {
+        closer = new FakePairCloser();
+        service = new PairStopService(repository, positions, publisher, List.of(ETH, BTC, TAO, PEPE), clock,
+                MAX_PRICE_AGE, BLIND_AFTER, Duration.ofSeconds(30), closer, task -> {
+                    throw new java.util.concurrent.RejectedExecutionException("zamkniety");
+                });
+        stopAt("-10");
+
+        price(ETH, "1980");
+
+        assertThat(closer.calls()).isEmpty();
+        assertThat(publisher.sent()).hasSize(2);
+        assertThat(publisher.sent().get(1)).startsWith("❌ Nie udało się zamknąć pary ETH/BTC — ZAMKNIJ RĘCZNIE");
+    }
+
+    @Test
+    void cancellingTheStopMeansNothingIsClosed() {
+        withCloser();
+        stopAt("-10");
+        service.cancel();
+
+        price(ETH, "1900");
+        runQueued();
+
+        assertThat(closer.calls()).isEmpty();
     }
 }

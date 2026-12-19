@@ -6,10 +6,12 @@ import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.Timeframe;
 import pl.tradeengine.domain.model.candle.Candle;
 import pl.tradeengine.domain.model.candle.Market;
+import pl.tradeengine.domain.model.pairstop.PairCloseResult;
 import pl.tradeengine.domain.model.pairstop.PairLeg;
 import pl.tradeengine.domain.model.pairstop.PairStop;
 import pl.tradeengine.domain.model.pairstop.PairStopStatus;
 import pl.tradeengine.domain.port.NotificationPublisher;
+import pl.tradeengine.domain.port.pairstop.PairCloser;
 import pl.tradeengine.domain.port.pairstop.PairPositionSource;
 import pl.tradeengine.domain.port.pairstop.PairStopRepository;
 
@@ -22,13 +24,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Stop loss na parze long + short (np. long ETH, short BTC) na subkoncie Hyperliquid — etap 0:
- * <b>tylko alert</b>, żadnych zleceń. Plan: {@code docs/pair-stop-loss-plan.md}.
+ * Stop loss na parze long + short (np. long ETH, short BTC) na subkoncie Hyperliquid. Bez {@link PairCloser}
+ * (etap 0) <b>tylko alert</b>; z nim (etap 1) alert i zamknięcie obu nóg zleceniami, a potem drugi komunikat z
+ * tym, co się udało. Plan: {@code docs/pair-stop-loss-plan.md}.
  *
  * <p>Hyperliquid nie ma stopa na dwie nogi, więc stop żyje tutaj: wynik pary to suma
  * {@code szi·(cena − entryPx)} obu nóg, liczona na każdej transakcji ze strumienia świec. Gdy wynik
@@ -61,7 +65,8 @@ public class PairStopService {
     public sealed interface SetResult {
     }
 
-    public record Created(PairStop stop, List<PairLeg> legs, BigDecimal pnl) implements SetResult {
+    /** @param closes czy przy stopie aplikacja sama zamknie parę (etap 1), czy tylko przyśle alert */
+    public record Created(PairStop stop, List<PairLeg> legs, BigDecimal pnl, boolean closes) implements SetResult {
     }
 
     public record Moved(PairStop stop, BigDecimal from, BigDecimal pnl, boolean widened) implements SetResult {
@@ -118,6 +123,10 @@ public class PairStopService {
     private final Duration maxPriceAge;
     private final Duration blindAfter;
     private final Duration refreshInterval;
+    /** {@code null} = etap 0, tylko alert. */
+    private final PairCloser closer;
+    /** Zamykanie to kilka zapytań HTTP — nie na wątku świec i nie pod blokadą. */
+    private final Executor closeExecutor;
 
     /** Ostatnia cena każdego coina w jednostkach giełdy (kPEPE za 1000 sztuk). */
     private final Map<String, LastPrice> prices = new HashMap<>();
@@ -138,6 +147,20 @@ public class PairStopService {
     public PairStopService(PairStopRepository repository, PairPositionSource positions,
                            NotificationPublisher publisher, List<Market> markets, Clock clock,
                            Duration maxPriceAge, Duration blindAfter, Duration refreshInterval) {
+        this(repository, positions, publisher, markets, clock, maxPriceAge, blindAfter, refreshInterval, null,
+                Runnable::run);
+    }
+
+    /**
+     * @param closer        zamyka parę po wyzwoleniu; {@code null} = tylko alert (etap 0)
+     * @param closeExecutor gdzie zamykać — w aplikacji osobny wątek, w teście {@code Runnable::run}
+     */
+    public PairStopService(PairStopRepository repository, PairPositionSource positions,
+                           NotificationPublisher publisher, List<Market> markets, Clock clock,
+                           Duration maxPriceAge, Duration blindAfter, Duration refreshInterval,
+                           PairCloser closer, Executor closeExecutor) {
+        this.closer = closer;
+        this.closeExecutor = closeExecutor;
         this.repository = repository;
         this.positions = positions;
         this.publisher = publisher;
@@ -164,7 +187,8 @@ public class PairStopService {
         });
         long periodMs = refreshInterval.toMillis();
         scheduler.scheduleWithFixedDelay(this::refreshSafely, 0, periodMs, TimeUnit.MILLISECONDS);
-        log.info("SL na parze wlaczony (tylko alert), odswiezanie pozycji co {}", refreshInterval);
+        log.info("SL na parze wlaczony ({}), odswiezanie pozycji co {}",
+                closer == null ? "tylko alert" : "ZAMYKA PARE", refreshInterval);
     }
 
     public synchronized void stop() {
@@ -338,7 +362,7 @@ public class PairStopService {
         priceWarned = false;
         extraWarned = false;
         log.info("SL pary {}/{} zalozony na {} (wynik {})", longLeg.coin(), shortLeg.coin(), level, pnl);
-        return new Created(active, List.of(longLeg, shortLeg), pnl);
+        return new Created(active, List.of(longLeg, shortLeg), pnl, closer != null);
     }
 
     /** {@code /sl off} i przycisk ❌. Pod tą samą blokadą co sprawdzanie — albo odpali, albo zostanie usunięty. */
@@ -406,12 +430,40 @@ public class PairStopService {
         PairStop fired = active;
         active = null;
         log.warn("SL pary {}/{} WYZWOLONY: wynik {} <= {}", fired.longCoin(), fired.shortCoin(), pnl, fired.level());
-        publisher.send(PairStopMessages.triggered(fired, open, pnl));
+        publisher.send(closer == null ? PairStopMessages.triggered(fired, open, pnl)
+                : PairStopMessages.triggeredClosing(fired, open, pnl));
         try {
             repository.close(fired.id(), PairStopStatus.TRIGGERED, now, pnl);
         } catch (RuntimeException e) {
             log.error("Nie udalo sie zapisac wyzwolenia SL pary #{}: {}", fired.id(), e.toString(), e);
         }
+        if (closer != null) {
+            List<PairLeg> toClose = List.copyOf(open);
+            try {
+                closeExecutor.execute(() -> closeAndReport(fired, toClose));
+            } catch (RuntimeException e) {
+                // Np. executor zamknięty przy wyłączaniu aplikacji — alert już poszedł, więc mówimy, że nic nie zamknięto.
+                log.error("Nie udalo sie uruchomic zamykania pary: {}", e.toString(), e);
+                publisher.send(PairStopMessages.closeFailed(fired, toClose, e.toString()));
+            }
+        }
+    }
+
+    /**
+     * Poza blokadą: zamykanie trwa (zapytania do giełdy), a w tym czasie ceny i komendy muszą działać. Stop jest już
+     * zdjęty, więc drugi raz nie wystrzeli. Każde zakończenie kończy się wiadomością — także wyjątek.
+     */
+    private void closeAndReport(PairStop fired, List<PairLeg> open) {
+        PairCloseResult result;
+        try {
+            result = closer.close(open);
+        } catch (RuntimeException e) {
+            log.error("Zamykanie pary {}/{} nie powiodlo sie: {}", fired.longCoin(), fired.shortCoin(), e.toString(), e);
+            publisher.send(PairStopMessages.closeFailed(fired, open, e.getMessage()));
+            return;
+        }
+        log.info("Zamykanie pary {}/{}: {}", fired.longCoin(), fired.shortCoin(), result);
+        publisher.send(PairStopMessages.closed(fired, result));
     }
 
     private void end(PairStop stop) {
