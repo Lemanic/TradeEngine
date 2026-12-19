@@ -16,9 +16,18 @@ public final class HyperliquidResponses {
      * Perp account. {@code accountValue} is the account's equity in USD <em>after</em> unrealised
      * PnL — not a token balance, which is why it needs its own treatment when mapped to a holding.
      */
-    public record ClearinghouseState(MarginSummary marginSummary) {}
+    public record ClearinghouseState(MarginSummary marginSummary, List<AssetPosition> assetPositions) {}
 
     public record MarginSummary(BigDecimal accountValue) {}
+
+    /** Jedna pozycja perp; {@code type} to {@code "oneWay"} — Hyperliquid nie ma trybu hedge. */
+    public record AssetPosition(String type, Position position) {}
+
+    /**
+     * {@code szi} ma znak: dodatni long, ujemny short, w jednostkach rynku ({@code kPEPE} w tysiącach).
+     * {@code entryPx} to średnia cena wejścia w tych samych jednostkach.
+     */
+    public record Position(String coin, BigDecimal szi, BigDecimal entryPx, BigDecimal unrealizedPnl) {}
 
     /** Spot balances. {@code total} includes amounts held against open orders. */
     public record SpotClearinghouseState(List<SpotBalance> balances) {}

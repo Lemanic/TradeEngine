@@ -330,6 +330,43 @@ CandleCollectionService (M5 closed, gap fill, warm-up)  →  PriceAlertService.c
 
 Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** deploying the jar.
 
+### Pair stop loss (Telegram, alert only)
+
+`pair-stop.enabled` (on in prod) watches **one** long + short pair (e.g. long ETH, short BTC) on a
+Hyperliquid sub-account: the stop is a signed USD level of the pair's combined unrealised result
+(`/sl -10`, `/sl +0.5`, `/sl be`, `/sl`, `/sl off`), and when the result reaches it one Telegram message says
+"close the pair". **Stage 0 — it places no orders.** Plan, stages and open decisions:
+`docs/pair-stop-loss-plan.md`.
+
+```
+CandleCollectionRunner.onUpdate → PairStopService.onLiveUpdate (next to PriceAlertService, same stream)
+own "pair-stop" thread, every 30 s → HyperliquidPairPositionSource (clearinghouseState of PAIR_STOP_ADDRESS)
+TelegramAlertPublisher → PairStopCommands → PairStopService.set / cancel / status   (pair_stop, pair_stop_change)
+```
+
+- **Result = Σ `szi·(last trade − entryPx)`** in the exchange's units (candles are per token, so the price is
+  divided by `priceMultiplier`). No fees, no funding. `/sl` also shows the exchange's own `unrealizedPnl`
+  (mark price) for comparison — cents apart is normal.
+- **Exactly two positions, opposite sides**, when the stop is created; afterwards it counts only its two coins
+  (a third position gets one warning). HL nets positions per coin, so two pairs sharing BTC cannot be told
+  apart — hence one pair.
+- **A number without a sign is refused** — `10` would otherwise mean −10 here and +10 there.
+- **A blind stop must not be silent**: no price of a leg for `max-price-age` (60 s, counted from startup when
+  nothing arrived yet) or no position read for `blind-after` (5 min) sends one warning and one "back".
+- A failed position read never ends the stop (empty would mean "everything closed"); both legs gone in a
+  successful read ends it (`ENDED`).
+- Fires once: removed from memory and sent before the write, so a failed write cannot swallow the alert.
+- Not a `ClosedCandleListener` and needs `market-data.hyperliquid.enabled` (startup fails otherwise,
+  `PairStopConfigTest`); a missing `PAIR_STOP_ADDRESS` only logs a warning.
+- `PAIR_STOP_AGENT_KEY` (`pair-stop.agent-key`, the API wallet's private key for stage 1) is only format-checked at
+  startup by `AgentKey`, which never prints it (`toString`, error messages). Stage 0 logs a bad key as an error and
+  keeps alerting. Never put a real key in a test, not even a testnet one.
+- The sub-account is in Hyperliquid's `unifiedAccount` mode: spot USDC is the perp collateral and
+  `marginSummary.accountValue` is only the margin in use. Positions read the same way.
+
+Prod runs `ddl-auto: validate` and the entities are scanned whether the flag is on or off, so run
+`sql/pair_stop_schema.sql` **before** deploying the jar.
+
 ### Momentum accumulation dry run (Telegram, no orders)
 
 `accumulation.dry-run.enabled` (on in prod) runs the momentum accumulation strategy researched on branch
