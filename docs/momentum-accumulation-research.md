@@ -1180,6 +1180,73 @@ sygnale.
   przyjść daleko nad dnem.
 - Drabinka chroni kapitał w dolarach, a nakładka służy celowi „pokonać HODL”.
 
+### 3.33 Ciasny SL pod ostatnim dołkiem: jak często sygnał daje +1R przed SL (2026-12-14)
+
+**Przemyślenia właściciela po testach H8 (wersja na sucho i ręczne kwartały 3.31–3.32).** W konsoli wygrywamy ze spotem,
+ale w mocnym trendzie przegrywamy z trzymaniem, bo za szybko zamykamy. Pomysł: grać ciaśniej, z SL pod ostatnim dołkiem.
+Do zmierzenia: na ilu sygnałach kupna pozycja **nie łapie SL, tylko najpierw dochodzi do +1R**. Okres to hossa
+10.2022–11.2025.
+
+`AccumulationStopRBacktest`, wyniki w `output/btc_stop_1r_summary.txt` i `output/btc_stop_1r_grid.csv`, Pine:
+`output/btc_stop_1r.pine` (lista kombinacji w ustawieniach).
+
+**Jak liczone:**
+- sygnały kupna z reguły zakupu (część 1) na 81 trójkach z siatki 3.15;
+- wysokości chmur: kontekst −40…−80, okno −30…−70, czyli 25 par;
+- dane CRYPTO:BTCUSD, sygnały od 1.10.2022 do 30.11.2025;
+- każdy sygnał to osobna transakcja, bez puli i bez wielkości pozycji;
+- SL 0,1% pod dołkiem znanym przy zamknięciu sygnału. Warianty:
+  - **dołek fali wejścia**: najniższy dołek M5 od ostatniego przecięcia w dół na interwale wejścia, czyli dołek, od
+    którego sygnał właśnie się odbił;
+  - **dołek fali okna**: to samo na interwale okna. W praktyce prawie zawsze ten sam dołek i te same wyniki;
+  - **min. 1% / min. 2%**: dołek fali wejścia, ale SL co najmniej 1% / 2% pod wejściem;
+- przebieg sprawdzany na M5 po sygnale. Świeca, która dotyka i SL, i celu, liczy się jako SL. 2R i 3R oznaczają
+  dojście przed pierwotnym SL, bez przesuwania na BE;
+- **kontrola losowa**: long w losowym momencie tego samego okresu z tym samym SL w %;
+- **kontrola na nowych danych**: Binance BTCUSDT w hossie 10.2020–11.2021;
+- E 1R to średni wynik w R przy TP na +1R, z opłatami 0,1% za wejście i wyjście.
+
+**Losowy long trafia +1R przed SL w około 50% przypadków** przy każdym SL od 0,15% do 1,4% (49–51%). Dopiero przy SL
+4–11% w pierwszej połowie hossy jest to 54–58%, co wynika z samego trendu.
+
+**Wyniki.** „Nad los.” to punkty procentowe ponad losowy long z tym samym SL.
+
+| Kombinacja | SL | Trans. | +1R przed SL | Nad los. | 2R / 3R | SL mediana | E 1R | Binance 2020–21: 1R (nad los.) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **H3>M30>M5 −50/−60** | fala M5, min. 2% | 198 | 56,1% | +4,9 | 40% / 36% | 2,00% | +0,07 | **69,8% (+16,7)**, 63 tr. |
+| **H4>M30>M15 −60/−40** | fala M15, min. 1% | 160 | 58,1% | +7,2 | 38% / 31% | 1,00% | +0,07 | 54,8% (+2,2), 42 tr. |
+| **H1>M20>M5 −70/−70** | fala M5 | 113 | 60,2% | +9,7 | 43% / 32% | 0,48% | −0,05 | 55,0% (+3,2), 40 tr. |
+| H1>M30>M5 −70/−50 | fala M5, min. 2% | 225 | 56,9% | +5,7 | 37% / 31% | 2,00% | +0,09 | 50,6% (−2,5) |
+| H2>M15>M10 −80/−50 | fala M10 | 64 | 64,1% | +13,4 | 45% / 30% | 0,81% | +0,10 | 47,1% (−5,2), 17 tr. |
+| H2>M15>M5 −80/−60 | fala M5, min. 1% | 53 | 64,2% | +13,3 | 36% / 28% | 1,00% | +0,19 | 36,4% (−15,6), 11 tr. |
+| H8>M10>M5 −50/−50 (na sucho) | fala M5 | 177 | **40,7%** | **−9,6** | 29% / 23% | 0,44% | −0,47 | 43,8% (−6,4) |
+| H8>M10>M5 −50/−50 (na sucho) | fala M5, min. 2% | 177 | 51,4% | +0,3 | 38% / 28% | 2,00% | −0,02 | 52,5% (−0,6) |
+| H4>M15>M5 −60/−50 (na sucho) | fala M5 | 184 | 51,6% | +1,3 | 34% / 27% | 0,48% | −0,23 | 41,3% (−9,7) |
+
+**Wnioski:**
+
+- **SL pod ostatnim dołkiem jest bardzo ciasny.** Mediana to 0,4–0,8% pod wejściem, bo sygnał przychodzi zaraz po
+  dołku M5/M10. Opłata 0,1% zjada wtedy 12–25% R i E przy TP 1R wychodzi ≤ 0 prawie wszędzie.
+- **Średnio sygnały dają prawie tyle co los.** Średnia trójki po 25 wysokościach chmur to 50–53% na +1R, czyli 0…+2 pp
+  nad losowym longiem, przy każdym rodzaju SL. Najlepsze pojedyncze warianty mają 56–64%, ale to wybór z 8100
+  wariantów. Na Binance 2020–21 większość z nich spada do poziomu losu albo niżej.
+- **Na Binance przewagę utrzymały trzy kombinacje (pogrubione w tabeli):**
+  - **H3>M30>M5 −50/−60 z SL min. 2%**: +17 pp nad losem, 3R w 35–36% przypadków;
+  - H4>M30>M15 −60/−40 z SL min. 1%;
+  - H1>M20>M5 −70/−70 z ciasnym SL (tylko +2…+3 pp).
+
+  To kandydaci do ręcznego przeglądu, a nie gotowy system.
+- **Sygnały akumulacji H8 z ciasnym SL wypadają gorzej niż los** (−10 pp, na Binance −6 pp). Sygnał łapie początek
+  zjazdu: cena zwykle zbiera świeży dołek, zanim zawróci. Dla drabinki to zaleta, bo uśrednia w dół, ale ciasny stop
+  wybija ją systematycznie. Z SL min. 2% wynik to 51%, czyli poziom losu. **Tych sygnałów nie należy grać z ciasnym SL.**
+- **Odpowiedź na tezę „za szybko zamykamy”:**
+  - ciasny SL nie daje przewagi na wejściu: na tych sygnałach przewaga leży w cenie (1–2% lepiej niż losowo, 3.1),
+    a to mniej niż szum przy stopie 0,5%;
+  - problemem w trendzie jest **wyjście**, nie wejście. Jedyny model, który pobił HODL w obu kwartałach, to HODL +
+    nakładka (3.32);
+  - następny pomiar powinien dotyczyć wyjścia: trailing SL pod kolejnymi dołkami H1/H4, bez TP na alertach sprzedaży,
+    porównany z HODL od tego samego sygnału.
+
 ## 4. Co wiemy, a czego nie
 
 **Wiemy:**
@@ -1321,6 +1388,7 @@ Wszystkie poniższe skrypty potrzebują `data/btc_m5.csv` (CRYPTO:BTCUSD M5, pli
 | Start przy 50k z założonym dnem (3.7) | `python3 scripts/accumulation/floor_scenarios.py 4` (argument: miesiące spadku) |
 | Strata na dnie × limit lewara (3.9) | `cd scripts/accumulation && python3 parameter_grid.py` |
 | Interwały sprzedaży (3.16) | to samo z `-Dexec.args=sell` (Binance: `"sell binance H12>M10>M5,D1>M15>M5"`) |
+| Ciasny SL pod dołkiem, +1R przed SL, Pine kombinacji (3.33) | `MAVEN_OPTS=-Xmx8g ./mvnw -q compile exec:java -Dexec.mainClass=pl.tradeengine.backtest.AccumulationStopRBacktest` (~30 min; potrzebuje też `data/binance/btcusdt_m5.csv`) |
 | HODL + nakładka (3.29) | `… -Dexec.mainClass=pl.tradeengine.backtest.OverlayBacktest` (oraz `-Dexec.args=tp`) |
 | TAO: plan pieniężny (3.28) | `… -Dexec.mainClass=pl.tradeengine.backtest.TaoPlanBacktest` |
 | TAO: siatka i wysokości chmur (3.27) | `… -Dexec.mainClass=pl.tradeengine.backtest.AccumulationTimeframeGridBacktest -Dexec.args="tao"` (oraz `tao sell`, `tao wide …`) |

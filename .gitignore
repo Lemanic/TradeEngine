@@ -42,3 +42,6 @@ build/
 # Stan wirtualnego konta akumulacji na sucho (AccumulationDryRunProperties.stateFile)
 accumulation-dry-run.json
 accumulation-dry-run.json.tmp
+
+# ETHBTC pair journal: history of a real account (scripts/pairs/ethbtc.sh)
+/output/pairs/

@@ -322,3 +322,19 @@ accumulation:
     symbol: TAOBUSD
     state-file: accumulation-tao-overlay.json
     notify: true
+
+# SL na parze long + short na subkoncie HL (docs/pair-stop-loss-plan.md), etap 0: TYLKO ALERT, żadnych zleceń.
+# Telegram: /sl -10 (zakłada albo przesuwa), /sl +0.5, /sl be, /sl (stan), /sl off. Ceny ze strumienia świec.
+# Adres subkonta tylko spoza repo: PAIR_STOP_ADDRESS (bez niego /sl odpowie, że nie może odczytać pozycji).
+# sql/pair_stop_schema.sql PRZED jarką — encje są skanowane także przy enabled: false.
+pair-stop:
+  enabled: true
+  address: ${PAIR_STOP_ADDRESS:}
+  # Klucz prywatny portfela API (agenta: handluje, nie wypłaca) — TYLKO zmienna użytkownika na Windowsie,
+  # nigdy w pliku. Etap 0 go nie używa: start sprawdza format i pisze w logu "ustawiony" (bez wartości).
+  agent-key: ${PAIR_STOP_AGENT_KEY:}
+  # Etap 1: po wyzwoleniu aplikacja sama zamyka obie nogi (IOC reduce-only, poślizg close-slippage od środka księgi).
+  # WYŁĄCZONE, dopóki nie przejdzie test na prawdziwym subkoncie małą parą. Włącza zmienna Windows
+  # PAIR_STOP_AUTO_CLOSE=true (bez nowej jarki, wystarczy restart). Wymaga agent-key i address, inaczej start się przerywa.
+  auto-close: ${PAIR_STOP_AUTO_CLOSE:false}
+  close-slippage: 0.01

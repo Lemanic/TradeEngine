@@ -3,6 +3,7 @@ package pl.tradeengine.config;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -27,6 +28,7 @@ import pl.tradeengine.application.service.candle.CandleStreamTracker;
 import pl.tradeengine.application.service.candle.ShadowDivergenceAlerts;
 import pl.tradeengine.application.service.candle.ShadowDivergenceService;
 import pl.tradeengine.application.service.candle.ShadowDivergenceSignals;
+import pl.tradeengine.application.service.pairstop.PairStopService;
 import pl.tradeengine.application.service.pricealert.PriceAlertService;
 import pl.tradeengine.domain.accumulation.AccumulationLedger;
 import pl.tradeengine.domain.accumulation.AccumulationRule;
@@ -34,6 +36,7 @@ import pl.tradeengine.domain.accumulation.OverlayLedger;
 import pl.tradeengine.domain.model.SignalSource;
 import pl.tradeengine.domain.model.Symbol;
 import pl.tradeengine.domain.model.candle.Market;
+import pl.tradeengine.domain.model.candle.Candle;
 import pl.tradeengine.domain.port.NotificationPublisher;
 import pl.tradeengine.domain.port.accumulation.AccumulationTradeRepository;
 import pl.tradeengine.domain.port.candle.CandleRepository;
@@ -51,6 +54,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.Consumer;
 
 /**
  * Zbieranie świec z Hyperliquid. Całość istnieje tylko przy
@@ -294,10 +298,22 @@ public class MarketDataConfig {
     public CandleCollectionRunner candleCollectionRunner(CandleCollectionService candleCollectionService,
                                                          HyperliquidCandleStream hyperliquidCandleStream,
                                                          List<Market> candleMarkets,
-                                                         PriceAlertService priceAlertService) {
+                                                         PriceAlertService priceAlertService,
+                                                         ObjectProvider<PairStopService> pairStopService) {
+        PairStopService pairStop = pairStopService.getIfAvailable();
+        Consumer<Candle> liveUpdates = pairStop == null
+                ? priceAlertService::onLiveUpdate
+                : update -> {
+                    // Osobno: błąd alertów cenowych nie może zatrzymać SL na parze i odwrotnie.
+                    try {
+                        priceAlertService.onLiveUpdate(update);
+                    } finally {
+                        pairStop.onLiveUpdate(update);
+                    }
+                };
         return new CandleCollectionRunner(candleCollectionService, new CandleStreamTracker(properties.getCloseGrace()),
                 hyperliquidCandleStream, candleMarkets, CandleCollectionRunner.singleThread("candle-collector"),
                 clock, properties.getSweepInterval(), properties.getPruneInterval(), properties.getCloseGrace(),
-                priceAlertService::onLiveUpdate);
+                liveUpdates);
     }
 }

@@ -9,6 +9,7 @@ import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.Clearing
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.DelegatorSummary;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.Fill;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.OrderStatus;
+import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.PerpMeta;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.SpotClearinghouseState;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidResponses.SpotMeta;
 
@@ -96,6 +97,17 @@ public class HyperliquidClient {
     /** Słownik rynków spot — jedyne, po co go czytamy, to zamiana {@code "@107"} na tickera. */
     public SpotMeta spotMeta(String baseUrl) {
         return post(baseUrl, "spotMeta", Map.of("type", "spotMeta"), SpotMeta.class);
+    }
+
+    /** Rynki perp z numerami i dokładnością — numer rynku to indeks na liście. Waży 20. */
+    public PerpMeta perpMeta(String baseUrl) {
+        return post(baseUrl, "meta", Map.of("type", "meta"), PerpMeta.class);
+    }
+
+    /** Środek księgi (mid) każdego rynku perp i spot, {@code coin → cena} jako napis dziesiętny. Waży 2. */
+    @SuppressWarnings("unchecked")
+    public Map<String, String> allMids(String baseUrl) {
+        return post(baseUrl, "allMids", Map.of("type", "allMids"), Map.class);
     }
 
     private <T> T post(String baseUrl, String type, String address, Class<T> responseType) {
