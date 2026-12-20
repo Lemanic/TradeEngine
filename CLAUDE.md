@@ -377,6 +377,10 @@ TelegramAlertPublisher → PairStopCommands → PairStopService.set / cancel / s
   `src/test/resources/hyperliquid/`); a wrong byte gives a different valid signature, which the exchange answers
   with "User or API Wallet … does not exist". Asset numbers differ between testnet and mainnet — always read
   `meta`. Verified live on testnet 2026-12-19 (post-only order placed, seen, cancelled).
+- **Testnet from a terminal**: `scripts/pairs/testnet-sl.sh` (`--alert-only` without closing) runs the same
+  `PairStopService` + `PairStopCommands` + `HyperliquidPairCloser` with testnet `allMids` as prices (testnet has its
+  own prices) and commands typed in the terminal (`tools/TestnetPairStopConsole`, test scope). Key and account from
+  the git-ignored `config/hl-testnet.env`; the exchange URL is fixed to testnet, so it cannot touch a real account.
 - The sub-account is in Hyperliquid's `unifiedAccount` mode: spot USDC is the perp collateral and
   `marginSummary.accountValue` is only the margin in use. Positions read the same way.
 
