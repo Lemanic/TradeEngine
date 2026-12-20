@@ -160,4 +160,35 @@ class PriceAlertMessagesTest {
                 .isEqualTo("ℹ️ Alert #12 już odpalił (2026-12-08 14:05 UTC).");
         assertThat(PriceAlertMessages.cancelled(new AlreadyCancelled(12))).isEqualTo("ℹ️ Alert #12 był już anulowany.");
     }
+
+    private static PriceAlert ratioAlert(String note) {
+        return new PriceAlert(7, new Symbol("TAOBUSD"), new Symbol("BTCUSD"), new BigDecimal("0.0035"),
+                PriceAlertDirection.BELOW, note, new BigDecimal("0.003641234567890123"), CREATED);
+    }
+
+    @Test
+    void aRatioIsShownWithSixSignificantDigits() {
+        assertThat(PriceAlertMessages.reply(new Created(ratioAlert("wybicie"), "TAO/BTC", Duration.ofSeconds(3))))
+                .isEqualTo("""
+                        🔔 Alert #7 ustawiony
+                        TAO/BTC ↓ 0.0035 (teraz 0.00364123, -3,88%)
+                        „wybicie”""");
+        assertThat(PriceAlertMessages.triggered(ratioAlert(""), "TAO/BTC", new BigDecimal("0.003498765432109876"),
+                CREATED.plus(Duration.ofHours(2)), null)).isEqualTo("""
+                🎯 TAO/BTC dotknął 0.0035 ↓
+                ratio: 0.00349877 · ustawiony 2 h temu""");
+    }
+
+    @Test
+    void theListShowsTheCurrentRatio_becauseNoChartDoes() {
+        String list = PriceAlertMessages.list(List.of(new ActiveAlert(ratioAlert(""), "TAO/BTC",
+                Optional.of(new BigDecimal("0.003641234567890123"))))).text();
+
+        assertThat(list).contains("#7 TAO/BTC ↓ 0.0035 (teraz 0.00364123, -3,88%)");
+    }
+
+    @Test
+    void aRatioOfAMarketToItself() {
+        assertThat(PriceAlertMessages.reply(new PriceAlertService.SameMarket("BTC"))).startsWith("⚠️ Ratio BTC do samego siebie");
+    }
 }

@@ -67,4 +67,16 @@ class MarketNamesTest {
     void displayNamesAreShortAndSorted() {
         assertThat(names.displayNames()).containsExactly("ANT", "BTC", "GOLD", "PEPE", "TAO");
     }
+
+    @Test
+    void theNasdaqUnderItsCommonNames_onlyWhenItIsCollected() {
+        Market nasdaq = new Market("xyz:XYZ100", new Symbol("XYZ100USDC.P"), BigDecimal.ONE);
+        MarketNames withNasdaq = new MarketNames(List.of(BTC, nasdaq));
+
+        assertThat(withNasdaq.resolve("nasdaq")).contains(nasdaq);
+        assertThat(withNasdaq.resolve("NQ")).contains(nasdaq);
+        assertThat(withNasdaq.resolve("ndx")).contains(nasdaq);
+        assertThat(withNasdaq.resolve("xyz100")).contains(nasdaq);
+        assertThat(names.resolve("nasdaq")).isEmpty();
+    }
 }

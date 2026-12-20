@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
  * Komendy alertów cenowych:
  * <ul>
  *     <li>{@code /alert <rynek> <cena> [notatka]} — np. {@code /alert btc 45123 dobijamy h1 fvg};</li>
+ *     <li>{@code /alert <rynek>/<rynek> <ratio> [notatka]} — np. {@code /alert tao/btc 0.0035 wybicie};</li>
  *     <li>{@code /alerts} — aktywne alerty z numerami;</li>
  *     <li>{@code /del <numer> [numer…]} — anuluje, np. {@code /del 12} albo {@code /del 12 14}.</li>
  * </ul>
@@ -51,7 +52,8 @@ public class PriceAlertCommands implements TelegramCommandHandler {
 
     static final String USAGE = """
             Użycie: /alert <rynek> <cena> [notatka]
-            np. /alert btc 45123 dobijamy h1 fvg""";
+            np. /alert btc 45123 dobijamy h1 fvg
+            ratio dwóch rynków: /alert tao/btc 0.0035 wybicie""";
 
     static final String DELETE_USAGE = """
             Użycie: /del <numer> [numer…]

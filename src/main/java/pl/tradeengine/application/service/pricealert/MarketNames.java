@@ -23,6 +23,7 @@ import java.util.TreeSet;
  *     ({@code gold}, {@code smsn});</li>
  *     <li>dla rynków wycenianych za 1000 sztuk — coin bez {@code k} ({@code pepe}, {@code bonk});</li>
  *     <li>symbol w aplikacji ({@code btcusd}, {@code taobusd});</li>
+ *     <li>potoczna nazwa indeksu ({@code nasdaq}, {@code nq}, {@code ndx} → {@code xyz:XYZ100});</li>
  *     <li>wpisana nazwa bez końcówki notowania ({@code btcusdt}, {@code antusdc.p}).</li>
  * </ul>
  * Nazwa, która pasuje do dwóch rynków, nie wskazuje żadnego — lepiej zapytać, niż ustawić alert
@@ -31,6 +32,9 @@ import java.util.TreeSet;
 public class MarketNames {
 
     private static final List<String> QUOTE_SUFFIXES = List.of(".p", "usdt", "usdc", "usd", "perp");
+
+    /** Nazwy, których nie da się wyprowadzić z coina: XYZ100 to Nasdaq-100 na Hyperliquid. */
+    private static final Map<String, List<String>> ALIASES = Map.of("xyz:xyz100", List.of("nasdaq", "nq", "ndx"));
 
     private final Map<String, Market> byName = new HashMap<>();
     private final Set<String> displayNames = new TreeSet<>();
@@ -82,6 +86,7 @@ public class MarketNames {
         names.add(withoutDex);
         names.add(bareCoin(market).toLowerCase(Locale.ROOT));
         names.add(market.symbol().code().toLowerCase(Locale.ROOT));
+        names.addAll(ALIASES.getOrDefault(coin, List.of()));
         return names;
     }
 

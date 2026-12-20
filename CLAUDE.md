@@ -328,7 +328,22 @@ CandleCollectionService (M5 closed, gap fill, warm-up)  →  PriceAlertService.c
   cancelled rows stay in `price_alert` (status, `triggered_at` / `cancelled_at`), so an old number
   or an old button answers what happened to it.
 
-Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** deploying the jar.
+**Ratio of two markets**: `/alert tao/btc 0.0035 note`, `/alert btc/nasdaq 4.6` (`nasdaq`, `nq`, `ndx` → `xyz:XYZ100`).
+Same service, list, buttons and `/del`; `PriceAlert.quote` / `price_alert.quote_symbol` is the second market, `null`
+for a plain alert, and every "price" of such an alert is the ratio.
+
+- **Candle high/low are never used for a ratio** — the high of A/B is not the high of A over the high of B. Live, the
+  ratio is last price / last price on every update of either leg, only when both are at most 60 s old
+  (`MAX_RATIO_LEG_AGE`). A quiet leg loses nothing: its next trade runs the check with two fresh prices.
+- **After a gap or a restart** only closes of the *same* M5 candle are divided. Markets catch up one after another, so
+  closes of the first leg wait in memory for the second. A ratio wick inside a gap cannot be recovered.
+- Creating and listing allow legs up to 5 min old: TAO goes up to 4 min without a trade (measured 2026-12-17…20;
+  XYZ100 trades through Saturday, at most 3 min quiet).
+- A live update counts as observed no later than its candle's close, so a candle resent after a reconnect is not a
+  fresh price.
+
+Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** deploying the jar — and, on a table
+created before ratio alerts, `sql/price_alert_quote_symbol.sql` (adds `quote_symbol`; safe to run twice).
 
 ### Pair stop loss (Telegram, alert only)
 

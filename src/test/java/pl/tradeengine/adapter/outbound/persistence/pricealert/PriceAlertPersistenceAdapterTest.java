@@ -35,7 +35,7 @@ class PriceAlertPersistenceAdapterTest {
 
     @Test
     void storesAnActiveAlertWithItsFullPrecision() {
-        PriceAlert created = adapter.create(new Symbol("PEPEUSD"), new BigDecimal("0.000004100000000001"),
+        PriceAlert created = adapter.create(new Symbol("PEPEUSD"), null, new BigDecimal("0.000004100000000001"),
                 PriceAlertDirection.BELOW, "pepe", new BigDecimal("0.0000042"), CREATED);
 
         assertThat(adapter.findActive()).singleElement().satisfies(alert -> {
@@ -51,9 +51,9 @@ class PriceAlertPersistenceAdapterTest {
 
     @Test
     void aTriggeredAlertStaysAsHistoryButIsNoLongerActive() {
-        PriceAlert first = adapter.create(new Symbol("BTCUSD"), new BigDecimal("45123"), PriceAlertDirection.BELOW,
+        PriceAlert first = adapter.create(new Symbol("BTCUSD"), null, new BigDecimal("45123"), PriceAlertDirection.BELOW,
                 "", new BigDecimal("46870"), CREATED);
-        PriceAlert second = adapter.create(new Symbol("BTCUSD"), new BigDecimal("50000"), PriceAlertDirection.ABOVE,
+        PriceAlert second = adapter.create(new Symbol("BTCUSD"), null, new BigDecimal("50000"), PriceAlertDirection.ABOVE,
                 "", new BigDecimal("46870"), CREATED);
 
         adapter.markTriggered(first.id(), CREATED.plusSeconds(60), new BigDecimal("45098.5"));
@@ -67,7 +67,7 @@ class PriceAlertPersistenceAdapterTest {
 
     @Test
     void aCancelledAlertStaysAsHistoryButIsNoLongerActive() {
-        PriceAlert alert = adapter.create(new Symbol("BTCUSD"), new BigDecimal("45123"), PriceAlertDirection.BELOW,
+        PriceAlert alert = adapter.create(new Symbol("BTCUSD"), null, new BigDecimal("45123"), PriceAlertDirection.BELOW,
                 "", new BigDecimal("46870"), CREATED);
 
         adapter.markCancelled(alert.id(), CREATED.plusSeconds(30));
@@ -79,9 +79,9 @@ class PriceAlertPersistenceAdapterTest {
 
     @Test
     void findByIdSaysWhatHappenedToTheAlert() {
-        PriceAlert active = adapter.create(new Symbol("BTCUSD"), new BigDecimal("45123"), PriceAlertDirection.BELOW,
+        PriceAlert active = adapter.create(new Symbol("BTCUSD"), null, new BigDecimal("45123"), PriceAlertDirection.BELOW,
                 "", new BigDecimal("46870"), CREATED);
-        PriceAlert triggered = adapter.create(new Symbol("BTCUSD"), new BigDecimal("47000"), PriceAlertDirection.ABOVE,
+        PriceAlert triggered = adapter.create(new Symbol("BTCUSD"), null, new BigDecimal("47000"), PriceAlertDirection.ABOVE,
                 "", new BigDecimal("46870"), CREATED);
         adapter.markTriggered(triggered.id(), CREATED.plusSeconds(60), new BigDecimal("47001"));
 
@@ -100,11 +100,21 @@ class PriceAlertPersistenceAdapterTest {
 
     @Test
     void activeAlertsComeInTheOrderTheyWereSet() {
-        PriceAlert a = adapter.create(new Symbol("ETHUSD"), BigDecimal.TEN, PriceAlertDirection.ABOVE, "", BigDecimal.ONE,
+        PriceAlert a = adapter.create(new Symbol("ETHUSD"), null, BigDecimal.TEN, PriceAlertDirection.ABOVE, "", BigDecimal.ONE,
                 CREATED);
-        PriceAlert b = adapter.create(new Symbol("BTCUSD"), BigDecimal.TEN, PriceAlertDirection.ABOVE, "", BigDecimal.ONE,
+        PriceAlert b = adapter.create(new Symbol("BTCUSD"), null, BigDecimal.TEN, PriceAlertDirection.ABOVE, "", BigDecimal.ONE,
                 CREATED);
 
         assertThat(adapter.findActive()).extracting(PriceAlert::id).containsExactly(a.id(), b.id());
+    }
+
+    @Test
+    void aRatioAlertKeepsItsSecondMarket_aPriceAlertHasNone() {
+        adapter.create(new Symbol("TAOBUSD"), new Symbol("BTCUSD"), new BigDecimal("0.0035"),
+                PriceAlertDirection.BELOW, "", new BigDecimal("0.004"), CREATED);
+        adapter.create(new Symbol("TAOBUSD"), null, new BigDecimal("190"), PriceAlertDirection.BELOW, "",
+                new BigDecimal("200"), CREATED);
+
+        assertThat(adapter.findActive()).extracting(PriceAlert::quote).containsExactly(new Symbol("BTCUSD"), null);
     }
 }
