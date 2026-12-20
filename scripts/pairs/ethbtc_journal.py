@@ -330,6 +330,22 @@ def action_text(act):
     return " / ".join(parts)
 
 
+def action_usd_text(act):
+    """Jak action_text, ale wartosc w USD (ilosc x cena fillu) zamiast ilosci monet — do podpowiedzi."""
+    parts = []
+    for c in LEGS:
+        fs = [f for f in act["fills"] if f["coin"] == c]
+        if not fs:
+            continue
+        if abs(act["delta"][c]) > EPS:
+            usd = sum(signed(f) * float(f["px"]) for f in fs)
+            parts.append(f"{c} {'+' if usd > 0 else '−'}{abs(usd):.2f}$")
+        else:
+            gross = max(abs(signed(f)) * float(f["px"]) for f in fs)
+            parts.append(f"{c} ±{gross:.2f}$")   # otwarte i zamkniete w tym samym dzialaniu
+    return " / ".join(parts)
+
+
 def pine_string(s):
     return s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
 
@@ -359,7 +375,7 @@ def pine_events(trades, rows):
             else:
                 kind = KIND_LEG_ADD if opening else KIND_LEG_CUT
                 txt = f"{'+' if opening else '−'}{'/'.join(act['grows'] + act['shrinks'])} {price}"
-            tip = (f"{ts(act['time'])} (Warszawa)\n{action_text(act)}\nkurs ETHBTC {act['ratio']:.6f}\n"
+            tip = (f"{ts(act['time'])} (Warszawa)\n{action_usd_text(act)}\nkurs ETHBTC {act['ratio']:.6f}\n"
                    f"po: ETH {round(act['pos']['ETH'], 8) + 0:g}, BTC {round(act['pos']['BTC'], 8) + 0:g}"
                    + ("\nNOGI ROZJECHANE" if act["naked"] and pair else ""))
             events.append((act["time"], act["ratio"], kind, buys_ratio, txt, tip))
@@ -581,6 +597,8 @@ def self_test():
     ev, nk = pine_events(split_trades(stagger), [summarize(x, [], {}) for x in split_trades(stagger)])
     assert [(e[2], e[3]) for e in ev] == [(KIND_ENTRY, True), (KIND_LEG_CUT, False), (KIND_LEG_CUT, False)], ev
     assert ev[0][4] == "WEJŚCIE 0.040000" and ev[1][4] == "−ETH 0.042000"
+    assert ev[0][5].split("\n")[1] == "ETH +2000.00$ / BTC −2000.00$", ev[0][5]
+    assert ev[1][5].split("\n")[1] == "ETH −2100.00$", ev[1][5]
     assert nk == [(10 * m, 40 * m)]
     print("self-test OK")
 
