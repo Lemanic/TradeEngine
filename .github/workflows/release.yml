@@ -1,0 +1,78 @@
+# A tag v<version> on a master commit → GitHub Release with the jar the prod machine downloads.
+#
+#   git tag v2026.12.22 && git push origin v2026.12.22      (a second one the same day: v2026.12.22.2)
+#
+# Assets: tradeengine.jar, tradeengine.jar.sha256, plus a build provenance attestation, so prod can check that the jar
+# was built here, from this repository:  gh attestation verify tradeengine.jar --repo Lemanic/TradeEngine
+# The tests run again here: a release is never cut from a build that did not pass them.
+name: Release
+
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write      # create the release
+  id-token: write      # sign the attestation
+  attestations: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Prod deploys whatever release is newest, so only master may become one — not a feature branch tagged by mistake.
+      - name: Tag must point at a commit on master
+        run: |
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::$TAG points at $GITHUB_SHA, which is not on master. Merge first, then tag master."
+            exit 1
+          fi
+
+      - name: Version from the tag
+        id: version
+        run: |
+          VERSION="${TAG#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::Tag $TAG is not v<numbers separated by dots>, e.g. v2026.12.22"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Build and test
+        run: mvn -B -ntp verify -Drevision="${{ steps.version.outputs.version }}"
+
+      - name: Release assets
+        run: |
+          mkdir dist
+          cp "target/tradeengine-${{ steps.version.outputs.version }}.jar" dist/tradeengine.jar
+          (cd dist && sha256sum tradeengine.jar > tradeengine.jar.sha256)
+          unzip -p dist/tradeengine.jar META-INF/build-info.properties
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/tradeengine.jar
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" dist/tradeengine.jar dist/tradeengine.jar.sha256 \
+            --verify-tag --title "$TAG" --generate-notes

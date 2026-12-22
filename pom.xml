@@ -10,7 +10,8 @@
 	</parent>
 	<groupId>pl.</groupId>
 	<artifactId>tradeengine</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
+	<!-- Release z GitHub Actions podaje -Drevision=<tag bez v> (.github/workflows/release.yml), lokalnie zostaje SNAPSHOT. -->
+	<version>${revision}</version>
 	<name>tradeengine</name>
 	<description>trading crypto bot 4fun </description>
 	<url/>
@@ -28,7 +29,22 @@
 	</scm>
 	<properties>
 		<java.version>25</java.version>
+		<revision>0.0.1-SNAPSHOT</revision>
+		<!-- Postgres w testach migracji (FlywayMigrationTest, ...). Bez Dockera: binarki z Maven Central,
+		     ta sama główna wersja co na prodzie, o ile ją znamy. -->
+		<embedded-postgres-binaries.version>17.7.0</embedded-postgres-binaries.version>
 	</properties>
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>io.zonky.test.postgres</groupId>
+				<artifactId>embedded-postgres-binaries-bom</artifactId>
+				<version>${embedded-postgres-binaries.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 	<dependencies>
 		<!-- Podpisywanie zleceń Hyperliquid (SL pary, etap 1): secp256k1 + keccak + EIP-712. msgpack akcji jest
 		     własny (HyperliquidMsgpack). Wzorzec: oficjalne SDK w Pythonie, HyperliquidSignerTest co do bajta. -->
@@ -49,6 +65,16 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-web</artifactId>
+		</dependency>
+		<!-- Migracje schematu (src/main/resources/db/migration). Włączone tylko w prod — dev i testy
+		     zostają na H2 z ddl-auto: create. -->
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-postgresql</artifactId>
 		</dependency>
 
         <dependency>
@@ -74,6 +100,12 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>io.zonky.test</groupId>
+			<artifactId>embedded-postgres</artifactId>
+			<version>2.2.3</version>
 			<scope>test</scope>
 		</dependency>
         <dependency>
@@ -133,6 +165,14 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+				<executions>
+					<!-- META-INF/build-info.properties: wersja (z taga) i czas budowy w jarce, do sprawdzenia po deployu. -->
+					<execution>
+						<goals>
+							<goal>build-info</goal>
+						</goals>
+					</execution>
+				</executions>
 				<configuration>
 					<excludes>
 						<exclude>
