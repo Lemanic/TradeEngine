@@ -232,7 +232,10 @@ function Get-VerifiedJar($Release) {
 
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     if ($gh -and -not $ReleaseDir) {
+        # Windows PowerShell 5.1 turns redirected stderr of a program into errors, which 'Stop' would throw.
+        $ErrorActionPreference = 'Continue'
         & $gh.Source attestation verify $jarPath --repo $Repo *> $null
+        $ErrorActionPreference = 'Stop'
         if ($LASTEXITCODE -ne 0) {
             if ($RequireAttestation) { throw 'gh attestation verify failed' }
             Write-Log 'gh attestation verify failed (not logged in to gh?) - continuing on the checksum alone' 'WARN'

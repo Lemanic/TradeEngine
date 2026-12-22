@@ -72,9 +72,10 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     Fail 'Run this from PowerShell started as Administrator'
 }
 
-$AppDir = (Resolve-Path -Path $AppDir -ErrorAction SilentlyContinue)
-if (-not $AppDir) { Fail 'AppDir does not exist' }
-$AppDir = $AppDir.Path.TrimEnd('\')
+# $AppDir is a [string] parameter: assigning Resolve-Path's object to it would turn it into text at once.
+$resolved = Resolve-Path -Path $AppDir -ErrorAction SilentlyContinue
+if (-not $resolved) { Fail 'AppDir does not exist' }
+$AppDir = $resolved.Path.TrimEnd('\')
 
 if ($CopyUserVariables -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
     Step 'Service already installed - only refreshing its environment from the User variables'
@@ -101,7 +102,10 @@ if (-not $JavaExe) {
     if (-not $cmd) { Fail 'java is not on PATH; pass -JavaExe C:\path\to\bin\java.exe' }
     $JavaExe = $cmd.Source
 }
-$versionOutput = (& $JavaExe -version 2>&1 | Out-String)
+# java -version writes to stderr; Windows PowerShell 5.1 turns redirected stderr into errors, which 'Stop' throws.
+$ErrorActionPreference = 'Continue'
+$versionOutput = (& $JavaExe -version 2>&1 | ForEach-Object { "$_" }) -join "`n"
+$ErrorActionPreference = 'Stop'
 if ($versionOutput -notmatch 'version "(\d+)') { Fail "Cannot read the Java version from: $versionOutput" }
 if ([int]$Matches[1] -lt 25) { Fail "Java $($Matches[1]) at $JavaExe; the application needs 25" }
 Write-Host "    $JavaExe (Java $($Matches[1]))"

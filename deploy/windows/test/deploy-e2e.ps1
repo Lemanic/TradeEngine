@@ -42,27 +42,39 @@ function Install([string[]]$Arguments) {
     $all = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Scripts 'install.ps1'),
         '-AppDir', $AppDir, '-Account', 'LocalSystem', '-SpringProfile', 'dev', '-NoDeploy') + $Arguments
     Write-Host "---- install.ps1 $($Arguments -join ' ')" -ForegroundColor Cyan
-    & powershell.exe @all | Out-Host
-    return $LASTEXITCODE
+    # Kept, so that a refusal is checked by its reason: a crash also ends with a non-zero code.
+    $script:installOutput = (& powershell.exe @all | ForEach-Object { "$_" }) -join "`n"
+    $code = $LASTEXITCODE
+    Write-Host $script:installOutput
+    return $code
 }
 
 New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
 
 # install.ps1 takes a hashtable for -ExtraEnv, which -File cannot pass; this wrapper can.
 $wrapper = Join-Path $env:TEMP 'install-with-env.ps1'
+# An exception in install.ps1 must not end the wrapper with 0.
 Set-Content -Path $wrapper -Encoding UTF8 -Value @"
-& '$(Join-Path $Scripts 'install.ps1')' -AppDir '$AppDir' -Account LocalSystem -SpringProfile dev -NoDeploy -SkipStateCheck ``
-    -ExtraEnv @{ DB_USER = 'sa'; DB_PASSWORD = 'x'; TELEGRAM_BOT_TOKEN = 'x'; TELEGRAM_CHAT_ID = '0' }
-exit `$LASTEXITCODE
+`$ErrorActionPreference = 'Stop'
+try {
+    & '$(Join-Path $Scripts 'install.ps1')' -AppDir '$AppDir' -Account LocalSystem -SpringProfile dev -NoDeploy -SkipStateCheck ``
+        -ExtraEnv @{ DB_USER = 'sa'; DB_PASSWORD = 'x'; TELEGRAM_BOT_TOKEN = 'x'; TELEGRAM_CHAT_ID = '0' }
+    exit `$LASTEXITCODE
+} catch {
+    Write-Host "install.ps1 threw: `$_"
+    exit 99
+}
 "@
 
-Check ((Install @()) -ne 0) 'install refuses a directory without the dry-run state files'
+Check (((Install @()) -eq 1) -and ($script:installOutput -match 'No accumulation-\*\.json')) 'install refuses a directory without the dry-run state files'
 Check (-not (Get-Service tradeengine -ErrorAction SilentlyContinue)) '... and installs nothing'
 
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper | Out-Host
 Check ($LASTEXITCODE -eq 0) 'install with -SkipStateCheck'
-Check ((Get-Service tradeengine).StartType -eq 'Automatic') 'the service starts automatically'
-Check ((Install @('-SkipStateCheck')) -ne 0) 'a second install refuses an existing service'
+$service = Get-Service tradeengine -ErrorAction SilentlyContinue
+Check ($service -and $service.StartType -eq 'Automatic') 'the service starts automatically'
+if (-not $service) { Write-Host 'No service, nothing more to test' -ForegroundColor Red; exit 1 }
+Check (((Install @('-SkipStateCheck')) -eq 1) -and ($script:installOutput -match 'already exists')) 'a second install refuses an existing service'
 
 Check ((Deploy @('-Version', '1.0.0')) -eq 0) 'first deploy 1.0.0'
 Check ((Running) -eq '1.0.0') '1.0.0 runs'
