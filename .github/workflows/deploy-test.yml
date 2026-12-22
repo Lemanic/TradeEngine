@@ -1,0 +1,75 @@
+# install.ps1 + deploy.ps1 on a real Windows machine: WinSW service, upgrade, the same version again, a broken
+# release rolled back, refused downloads, manual rollback, crash restart (deploy/windows/test/deploy-e2e.ps1).
+# Windows PowerShell 5.1, as on the prod machine; dev profile (H2) instead of prod.
+name: Deploy scripts (Windows)
+
+on:
+  push:
+    branches: [ '**' ]
+    paths:
+      - 'deploy/windows/**'
+      - '.github/workflows/deploy-test.yml'
+      - 'pom.xml'
+      - 'src/main/resources/application*.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Build three releases
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Release([string]$Version, [string]$Dir) {
+            mvn -B -ntp -q package -DskipTests "-Drevision=$Version"
+            if ($LASTEXITCODE -ne 0) { throw "build $Version failed" }
+            New-Item -ItemType Directory -Force -Path "$Dir\$Version" | Out-Null
+            Copy-Item "target\tradeengine-$Version.jar" "$Dir\$Version\tradeengine.jar"
+            $hash = (Get-FileHash "$Dir\$Version\tradeengine.jar" -Algorithm SHA256).Hash.ToLower()
+            Set-Content "$Dir\$Version\tradeengine.jar.sha256" "$hash  tradeengine.jar"
+          }
+          Release '1.0.0' "$env:RUNNER_TEMP\rel"
+          Release '2.0.0' "$env:RUNNER_TEMP\rel"
+          # 3.0.0 starts and dies on an unparsable application-dev.yml - a valid release that does not come up.
+          Add-Content 'src\main\resources\application-dev.yml' "`nbroken-for-the-deploy-test: [unclosed"
+          Release '3.0.0' "$env:RUNNER_TEMP\rel"
+          git checkout -- src/main/resources/application-dev.yml
+
+          $bad = "$env:RUNNER_TEMP\rel-bad"
+          New-Item -ItemType Directory -Force -Path "$bad\9.9.9", "$bad\8.8.8" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\rel\2.0.0\tradeengine.jar" "$bad\9.9.9\tradeengine.jar"
+          Set-Content "$bad\9.9.9\tradeengine.jar.sha256" ('0' * 64 + '  tradeengine.jar')
+          Copy-Item "$env:RUNNER_TEMP\rel\2.0.0\*" "$bad\8.8.8\"
+
+      - name: Install, deploy, roll back
+        shell: powershell
+        run: |
+          # setup-java put java on this step's PATH; the service runs as LocalSystem, which does not see it,
+          # but install.ps1 writes the absolute path into the service configuration.
+          & .\deploy\windows\test\deploy-e2e.ps1 -ReleaseDir "$env:RUNNER_TEMP\rel" -BadReleaseDir "$env:RUNNER_TEMP\rel-bad"
+          exit $LASTEXITCODE
+
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: deploy-test-logs
+          path: C:\te-app\logs\
+          retention-days: 7

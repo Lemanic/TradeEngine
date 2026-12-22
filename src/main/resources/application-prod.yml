@@ -25,6 +25,12 @@ spring:
           # index.html nigdy nie może być cache'owany — hashowane bundle z /assets/
           # dostają max-age roczny w StaticResourceConfig.
           no-store: true
+management:
+  server:
+    # Actuator (health, info) na osobnym porcie i tylko lokalnie: czyta go deploy.ps1 na tej maszynie, a tunel
+    # Cloudflare prowadzi na 8080, więc z zewnątrz tego portu nie widać. Przypięte w ActuatorEndpointsTest.
+    port: 8091
+    address: 127.0.0.1
 app:
   strategies:
     - name: DOUBLE_DIVERGENCE_STRATEGY

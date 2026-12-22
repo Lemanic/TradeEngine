@@ -22,6 +22,19 @@ server:
     # bezpieczeństwo odpowiedzi zależało od tego, co jest na classpath.
     include-stacktrace: never
     include-message: never
+management:
+  endpoints:
+    web:
+      exposure:
+        # Tylko to, czego potrzebuje deploy.ps1: czy aplikacja żyje (z bazą) i jaka wersja działa.
+        include: health, info
+  endpoint:
+    health:
+      show-details: never
+  info:
+    # build.version z META-INF/build-info.properties (wersja z taga releasu)
+    build:
+      enabled: true
 springdoc:
   api-docs:
     enabled: true
