@@ -163,41 +163,62 @@ $up = $false
 foreach ($i in 1..24) { Start-Sleep -Seconds 5; if ((Running) -eq '2.0.0') { $up = $true; break } }
 Check $up '2.0.0 is up again'
 
-# The real task, as SYSTEM, with this test's releases and health URL.
+# The real task, as SYSTEM, with this test's releases and health URL. Run by its trigger, as on prod:
+# Start-ScheduledTask once started nothing at all (the trigger did, 5 minutes later).
+& wevtutil.exe set-log Microsoft-Windows-TaskScheduler/Operational /enabled:true | Out-Null
 Check (Test-Path (Join-Path $AppDir 'schedule.ps1')) 'install.ps1 copied schedule.ps1 into the application directory'
 $deployArgs = "-ReleaseDir $ReleaseDir -HealthUrl $Health -StartTimeoutSec 120 -NoNotify"
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $AppDir 'schedule.ps1') -AppDir $AppDir `
-    -Account LocalSystem -DeployArgs $deployArgs | Out-Host
-Check ($LASTEXITCODE -eq 0) 'schedule.ps1 registers the task'
+
+function Schedule([string[]]$Arguments) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $AppDir 'schedule.ps1') @Arguments | Out-Host
+    return $LASTEXITCODE
+}
+
+function TaskDiagnostics {
+    Get-ScheduledTaskInfo -TaskName tradeengine-deploy -ErrorAction SilentlyContinue | Format-List | Out-Host
+    Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -MaxEvents 15 -ErrorAction SilentlyContinue |
+        Format-Table TimeCreated, Id, Message -AutoSize -Wrap | Out-Host
+}
+
+# Waits for the task to write a new outcome to deploy-last-run.txt and to stop reporting 0x41301 (running).
+function WaitForTaskRun([int]$TimeoutSec) {
+    $file = Join-Path $AppDir 'logs\deploy-last-run.txt'
+    $before = (Get-Item $file).LastWriteTime
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 5
+        $written = (Get-Item $file).LastWriteTime -gt $before -and (LastRun) -match ' scheduled exit '
+        if ($written -and (Get-ScheduledTaskInfo -TaskName tradeengine-deploy).LastTaskResult -ne 0x41301) { return $true }
+    }
+    TaskDiagnostics
+    return $false
+}
+
+Check ((Schedule @('-AppDir', $AppDir, '-Account', 'LocalSystem', '-DeployArgs', $deployArgs)) -eq 0) 'schedule.ps1 registers the task'
 $task = Get-ScheduledTask -TaskName tradeengine-deploy -ErrorAction SilentlyContinue
 Check ($task -and $task.Actions[0].Arguments -match '-Scheduled') 'the task runs deploy.ps1 -Scheduled'
 Check ($task -and $task.Triggers[0].Repetition.Interval -eq 'PT5M') '... every 5 minutes'
 Check ($task -and -not $task.Triggers[0].Repetition.Duration) '... with no end'
 Check ($task -and $task.Principal.RunLevel -eq 'Highest') '... with the highest privileges'
 
-# Finished = the run wrote its outcome and the task no longer reports 0x41301 (running). The task's State is no
-# signal: it read 'Ready' while the deploy had only begun.
-$lastRunFile = Join-Path $AppDir 'logs\deploy-last-run.txt'
-$before = (Get-Item $lastRunFile).LastWriteTime
-Start-ScheduledTask -TaskName tradeengine-deploy
-$finished = $false
-foreach ($i in 1..60) {
-    Start-Sleep -Seconds 5
-    $written = (Get-Item $lastRunFile).LastWriteTime -gt $before -and (LastRun) -match '^\S+ \S+ scheduled exit'
-    if ($written -and (Get-ScheduledTaskInfo -TaskName tradeengine-deploy).LastTaskResult -ne 0x41301) { $finished = $true; break }
-}
-Check $finished 'the task ran and finished'
+# Every minute from here, so that waiting for the trigger itself takes a minute, not five.
+Check ((Schedule @('-AppDir', $AppDir, '-Account', 'LocalSystem', '-DeployArgs', $deployArgs, '-IntervalMinutes', '1')) -eq 0) `
+    'schedule.ps1 replaces the task (every minute for the rest of the test)'
+Check ((Get-ScheduledTask -TaskName tradeengine-deploy).Triggers[0].Repetition.Interval -eq 'PT1M') '... with the new interval'
+
+Check (WaitForTaskRun 300) 'the trigger ran the task'
 Check ((Get-ScheduledTaskInfo -TaskName tradeengine-deploy).LastTaskResult -eq 0) '... with exit code 0'
-Check ((Running) -eq '4.0.0') '... and deployed the new release 4.0.0 by itself'
+Check ((Running) -eq '4.0.0') '... and it deployed the new release 4.0.0 by itself'
 Check ((LastRun) -match 'scheduled exit 0: deployed 4\.0\.0') '... as a scheduled run'
 
 $lines = @(Get-Content (Join-Path $AppDir 'logs\deploy.log')).Count
-Check ((Deploy @('-Scheduled')) -eq 0) 'the next scheduled run'
-Check ((LastRun) -match '4\.0\.0 already deployed') '... has nothing to do'
-Check (@(Get-Content (Join-Path $AppDir 'logs\deploy.log')).Count -eq $lines) '... and writes nothing to deploy.log'
+Check (WaitForTaskRun 150) 'the next tick ran'
+Check ((LastRun) -match '4\.0\.0 already deployed') '... with nothing to do'
+Check (@(Get-Content (Join-Path $AppDir 'logs\deploy.log')).Count -eq $lines) '... and wrote nothing to deploy.log'
+Check ((Running) -eq '4.0.0') '... and 4.0.0 still runs'
 
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $AppDir 'schedule.ps1') -Remove | Out-Host
-Check (-not (Get-ScheduledTask -TaskName tradeengine-deploy -ErrorAction SilentlyContinue)) 'schedule.ps1 -Remove removes the task'
+Check ((Schedule @('-Remove')) -eq 0) 'schedule.ps1 -Remove'
+Check (-not (Get-ScheduledTask -TaskName tradeengine-deploy -ErrorAction SilentlyContinue)) '... removes the task'
 
 if ($script:failures -gt 0) { Write-Host "$script:failures check(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All checks passed' -ForegroundColor Green
