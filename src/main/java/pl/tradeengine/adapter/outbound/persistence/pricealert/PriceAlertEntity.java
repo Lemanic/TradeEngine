@@ -35,6 +35,10 @@ public class PriceAlertEntity {
     @Column(name = "symbol", nullable = false, length = 64)
     private String symbol;
 
+    /** Drugi rynek alertu na ratio ({@code symbol/quote_symbol}); {@code null} = zwykły alert na cenę. */
+    @Column(name = "quote_symbol", length = 64)
+    private String quoteSymbol;
+
     @Column(name = "target_price", nullable = false, precision = 38, scale = 18)
     private BigDecimal targetPrice;
 

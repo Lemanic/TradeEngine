@@ -15,6 +15,7 @@ import pl.tradeengine.domain.port.candle.ClosedCandleListener;
 import pl.tradeengine.domain.port.pricealert.PriceAlertRepository;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -23,8 +24,11 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Stream;
 
 /**
  * Alerty cenowe: tworzenie, lista i anulowanie z komend oraz sprawdzanie każdej ceny, jaka
@@ -51,6 +55,18 @@ import java.util.Set;
  *     później. Bez tego stanu (restart, brak aktualizacji tej świecy) — tylko zamknięciem.</li>
  * </ul>
  *
+ * <p><b>Ratio dwóch rynków</b> ({@code tao/btc}) liczy się z ostatnich cen obu nóg, przy każdej
+ * aktualizacji którejkolwiek. High/low świec są tu bezużyteczne — szczyt A/B to nie szczyt A przez
+ * szczyt B, bo nie padły w tej samej chwili. Dlatego:
+ * <ul>
+ *     <li>na żywo liczy się tylko para cen z jednej chwili: obie nie starsze niż
+ *     {@link #MAX_RATIO_LEG_AGE}. Cicha noga niczego nie gubi — jej następna transakcja sama
+ *     uruchamia sprawdzenie, już z dwiema świeżymi cenami;</li>
+ *     <li>po przerwie albo restarcie — zamknięcia M5 obu nóg z <em>tej samej</em> świecy. Rynki
+ *     dociągają historię po kolei, więc zamknięcia pierwszego czekają na drugi ({@link #closes}).
+ *     Knot ratio z czasu przerwy, który nie przetrwał do zamknięcia M5, jest nie do odtworzenia.</li>
+ * </ul>
+ *
  * <p>Wywoływany z dwóch wątków: zbierania świec i bota Telegrama — stąd {@code synchronized}.
  * Wysyłka idzie na wątku świec, jak alerty strategii ze świec.
  */
@@ -62,6 +78,16 @@ public class PriceAlertService {
     static final Duration MAX_PRICE_AGE = Duration.ofMinutes(15);
     /** Poziom dalej niż tyle razy od ceny to prawie na pewno literówka (przecinek, zero, kPEPE w tysiącach). */
     static final BigDecimal IMPLAUSIBLE_FACTOR = BigDecimal.TEN;
+    /** Najstarsza noga, z której ratio może odpalić alert. */
+    static final Duration MAX_RATIO_LEG_AGE = Duration.ofMinutes(1);
+    /**
+     * Najstarsza noga przy zakładaniu alertu i na liście: tu ratio tylko ustala kierunek, a TAO miewa
+     * do 4 minut bez transakcji (zmierzone 17–20.12.2026) — z limitem minuty co dziesiąta komenda
+     * kończyłaby się „brak świeżej ceny”.
+     */
+    static final Duration MAX_RATIO_LEG_AGE_TO_CREATE = Duration.ofMinutes(5);
+    /** Tyle zamknięć M5 nogi czeka na drugą: 17 dni, czyli cała historia M5, jaką oddaje Hyperliquid. */
+    private static final int MAX_CLOSES = 5000;
     private static final Duration RELOAD_RETRY = Duration.ofMinutes(1);
 
     /** Wynik próby utworzenia alertu — każdy przypadek ma własną odpowiedź w komendzie. */
@@ -72,6 +98,10 @@ public class PriceAlertService {
     }
 
     public record UnknownMarket(String input, Set<String> known) implements CreateResult {
+    }
+
+    /** Ratio rynku do samego siebie. */
+    public record SameMarket(String marketName) implements CreateResult {
     }
 
     public record NoPrice(String marketName) implements CreateResult {
@@ -110,6 +140,38 @@ public class PriceAlertService {
     private record LastPrice(BigDecimal price, Instant observedAt) {
     }
 
+    /**
+     * Aktywne alerty: na cenę po rynku, na ratio osobno — te dotyczą dwóch rynków naraz i nie mają
+     * świecy odniesienia.
+     */
+    private static final class ActiveAlerts {
+
+        private final Map<Symbol, List<Watched>> byMarket = new HashMap<>();
+        private final List<PriceAlert> ratios = new ArrayList<>();
+
+        void add(PriceAlert alert, Candle baseline) {
+            if (alert.isRatio()) {
+                ratios.add(alert);
+            } else {
+                byMarket.computeIfAbsent(alert.symbol(), s -> new ArrayList<>()).add(new Watched(alert, baseline));
+            }
+        }
+
+        Stream<PriceAlert> all() {
+            return Stream.concat(byMarket.values().stream().flatMap(List::stream).map(Watched::alert), ratios.stream());
+        }
+
+        void remove(PriceAlert alert) {
+            ratios.remove(alert);
+            byMarket.getOrDefault(alert.symbol(), new ArrayList<>()).removeIf(watched -> watched.alert().equals(alert));
+        }
+
+        /** Kopia: odpalenie usuwa alert z listy w trakcie przeglądania. */
+        List<PriceAlert> ratiosOf(Symbol market) {
+            return ratios.stream().filter(alert -> alert.involves(market)).toList();
+        }
+    }
+
     private final PriceAlertRepository repository;
     private final NotificationPublisher publisher;
     private final MarketNames names;
@@ -118,7 +180,9 @@ public class PriceAlertService {
 
     private final Map<Symbol, LastPrice> lastPrices = new HashMap<>();
     private final Map<Symbol, Candle> liveCandles = new HashMap<>();
-    private Map<Symbol, List<Watched>> active;
+    /** Zamknięcia M5 nóg aktywnych ratio, po otwarciu świecy — patrz opis klasy. */
+    private final Map<Symbol, NavigableMap<Instant, BigDecimal>> closes = new HashMap<>();
+    private ActiveAlerts active;
     private Instant nextLoadAttempt = Instant.MIN;
 
     public PriceAlertService(PriceAlertRepository repository, NotificationPublisher publisher, List<Market> markets,
@@ -130,7 +194,64 @@ public class PriceAlertService {
         this.clock = clock;
     }
 
+    /** @param marketInput rynek ({@code btc}) albo dwa rynki rozdzielone ukośnikiem ({@code tao/btc}) */
     public synchronized CreateResult create(String marketInput, BigDecimal target, String note) {
+        return marketInput.contains("/")
+                ? createRatio(marketInput, target, note)
+                : createPrice(marketInput, target, note);
+    }
+
+    private CreateResult createRatio(String input, BigDecimal target, String note) {
+        String[] sides = input.split("/", -1);
+        if (sides.length != 2 || sides[0].isBlank() || sides[1].isBlank()) {
+            return new UnknownMarket(input, names.displayNames());
+        }
+        for (String side : sides) {
+            if (names.resolve(side).isEmpty()) {
+                return new UnknownMarket(side, names.displayNames());
+            }
+        }
+        Symbol base = names.resolve(sides[0]).orElseThrow().symbol();
+        Symbol quote = names.resolve(sides[1]).orElseThrow().symbol();
+        if (base.equals(quote)) {
+            return new SameMarket(marketName(base));
+        }
+        Instant now = clock.instant();
+        for (Symbol leg : List.of(base, quote)) {
+            if (freshPrice(leg, now, MAX_RATIO_LEG_AGE_TO_CREATE).isEmpty()) {
+                return new NoPrice(marketName(leg));
+            }
+        }
+        BigDecimal ratio = ratio(base, quote, now, MAX_RATIO_LEG_AGE_TO_CREATE).orElseThrow();
+        String name = marketName(base) + "/" + marketName(quote);
+        Optional<CreateResult> refused = refusal(name, target, ratio, PriceAlertMessages.roundRatio(ratio));
+        if (refused.isPresent()) {
+            return refused.get();
+        }
+        ActiveAlerts alerts = loaded();
+
+        PriceAlert alert = repository.create(base, quote, target,
+                PriceAlertDirection.of(target, ratio).orElseThrow(), note, ratio, now);
+        alerts.add(alert, null);
+        log.info("Alert na ratio #{} {} {} {} (teraz {})", alert.id(), name, alert.direction(), target, ratio);
+        Instant older = Stream.of(base, quote).map(leg -> lastPrices.get(leg).observedAt())
+                .min(Comparator.naturalOrder()).orElseThrow();
+        return new Created(alert, name, Duration.between(older, now));
+    }
+
+    /** Powód, dla którego poziom nie nadaje się na alert przy tej cenie (albo ratio). */
+    private static Optional<CreateResult> refusal(String name, BigDecimal target, BigDecimal price, BigDecimal shown) {
+        if (target.compareTo(price) == 0) {
+            return Optional.of(new AlreadyThere(name, shown));
+        }
+        if (target.compareTo(price.multiply(IMPLAUSIBLE_FACTOR)) > 0
+                || target.multiply(IMPLAUSIBLE_FACTOR).compareTo(price) < 0) {
+            return Optional.of(new Implausible(name, target, shown));
+        }
+        return Optional.empty();
+    }
+
+    private CreateResult createPrice(String marketInput, BigDecimal target, String note) {
         Optional<Market> resolved = names.resolve(marketInput);
         if (resolved.isEmpty()) {
             return new UnknownMarket(marketInput, names.displayNames());
@@ -144,42 +265,37 @@ public class PriceAlertService {
             return new NoPrice(name);
         }
         BigDecimal price = last.price();
-        Optional<PriceAlertDirection> direction = PriceAlertDirection.of(target, price);
-        if (direction.isEmpty()) {
-            return new AlreadyThere(name, price);
+        Optional<CreateResult> refused = refusal(name, target, price, price);
+        if (refused.isPresent()) {
+            return refused.get();
         }
-        if (target.compareTo(price.multiply(IMPLAUSIBLE_FACTOR)) > 0
-                || target.multiply(IMPLAUSIBLE_FACTOR).compareTo(price) < 0) {
-            return new Implausible(name, target, price);
-        }
-        Map<Symbol, List<Watched>> alerts = loadedOrNull();
-        if (alerts == null) {
-            throw new IllegalStateException("Nie udalo sie wczytac aktywnych alertow cenowych");
-        }
+        ActiveAlerts alerts = loaded();
 
-        PriceAlert alert = repository.create(market.symbol(), target, direction.get(), note, price, now);
+        PriceAlert alert = repository.create(market.symbol(), null, target,
+                PriceAlertDirection.of(target, price).orElseThrow(), note, price, now);
         Candle live = liveCandles.get(market.symbol());
         Candle baseline = live != null && live.openTime().equals(CandleBuckets.bucketStart(Timeframe.M5, now))
                 ? live
                 : null;
-        alerts.computeIfAbsent(market.symbol(), s -> new ArrayList<>()).add(new Watched(alert, baseline));
-        log.info("Alert cenowy #{} {} {} {} (cena {})", alert.id(), name, direction.get(), target, price);
+        alerts.add(alert, baseline);
+        log.info("Alert cenowy #{} {} {} {} (cena {})", alert.id(), name, alert.direction(), target, price);
         return new Created(alert, name, Duration.between(last.observedAt(), now));
     }
 
     /** Aktywne alerty w kolejności numerów, z bieżącą ceną, jeśli jest świeża. */
     public synchronized List<ActiveAlert> active() {
-        Map<Symbol, List<Watched>> alerts = loadedOrNull();
-        if (alerts == null) {
-            throw new IllegalStateException("Nie udalo sie wczytac aktywnych alertow cenowych");
-        }
+        ActiveAlerts alerts = loaded();
         Instant now = clock.instant();
-        return alerts.values().stream()
-                .flatMap(List::stream)
-                .map(Watched::alert)
+        return alerts.all()
                 .sorted(Comparator.comparingLong(PriceAlert::id))
-                .map(alert -> new ActiveAlert(alert, marketName(alert), freshPrice(alert.symbol(), now)))
+                .map(alert -> new ActiveAlert(alert, marketName(alert), currentPrice(alert, now)))
                 .toList();
+    }
+
+    private Optional<BigDecimal> currentPrice(PriceAlert alert, Instant now) {
+        return alert.isRatio()
+                ? ratio(alert.symbol(), alert.quote(), now, MAX_RATIO_LEG_AGE_TO_CREATE)
+                : freshPrice(alert.symbol(), now, MAX_PRICE_AGE);
     }
 
     /**
@@ -188,20 +304,14 @@ public class PriceAlertService {
      * dostaje odpowiedź, co się z nim stało.
      */
     public synchronized CancelResult cancel(long id) {
-        Map<Symbol, List<Watched>> alerts = loadedOrNull();
-        if (alerts == null) {
-            throw new IllegalStateException("Nie udalo sie wczytac aktywnych alertow cenowych");
-        }
+        ActiveAlerts alerts = loaded();
         Instant now = clock.instant();
-        for (List<Watched> watched : alerts.values()) {
-            for (Watched entry : watched) {
-                if (entry.alert().id() == id) {
-                    repository.markCancelled(id, now);
-                    watched.remove(entry);
-                    log.info("Alert cenowy #{} anulowany", id);
-                    return new Cancelled(entry.alert(), marketName(entry.alert()));
-                }
-            }
+        Optional<PriceAlert> watched = alerts.all().filter(alert -> alert.id() == id).findFirst();
+        if (watched.isPresent()) {
+            repository.markCancelled(id, now);
+            alerts.remove(watched.get());
+            log.info("Alert cenowy #{} anulowany", id);
+            return new Cancelled(watched.get(), marketName(watched.get()));
         }
         Optional<StoredPriceAlert> stored = repository.findById(id);
         if (stored.isEmpty()) {
@@ -219,17 +329,33 @@ public class PriceAlertService {
         };
     }
 
-    private Optional<BigDecimal> freshPrice(Symbol symbol, Instant now) {
+    private Optional<BigDecimal> freshPrice(Symbol symbol, Instant now, Duration maxAge) {
         LastPrice last = lastPrices.get(symbol);
-        if (last == null || Duration.between(last.observedAt(), now).compareTo(MAX_PRICE_AGE) > 0) {
+        if (last == null || Duration.between(last.observedAt(), now).compareTo(maxAge) > 0) {
             return Optional.empty();
         }
         return Optional.of(last.price());
     }
 
+    /** Ratio z ostatnich cen, puste, gdy którejś nogi nie ma albo jest starsza niż {@code maxLegAge}. */
+    private Optional<BigDecimal> ratio(Symbol base, Symbol quote, Instant now, Duration maxLegAge) {
+        return freshPrice(base, now, maxLegAge).flatMap(basePrice ->
+                freshPrice(quote, now, maxLegAge).map(quotePrice -> divide(basePrice, quotePrice)));
+    }
+
+    private static BigDecimal divide(BigDecimal base, BigDecimal quote) {
+        return base.divide(quote, MathContext.DECIMAL64);
+    }
+
     private String marketName(PriceAlert alert) {
-        Market market = markets.get(alert.symbol());
-        return market != null ? MarketNames.shortName(market) : alert.symbol().code();
+        return alert.isRatio()
+                ? marketName(alert.symbol()) + "/" + marketName(alert.quote())
+                : marketName(alert.symbol());
+    }
+
+    private String marketName(Symbol symbol) {
+        Market market = markets.get(symbol);
+        return market != null ? MarketNames.shortName(market) : symbol.code();
     }
 
     /** Aktualizacja trwającej M5 ze strumienia. */
@@ -238,8 +364,31 @@ public class PriceAlertService {
             return;
         }
         liveCandles.put(update.symbol(), update);
-        lastPrices.put(update.symbol(), new LastPrice(update.close(), clock.instant()));
+        // Świeca sprzed zerwania, odesłana po powrocie strumienia, nie jest świeżą ceną: najpóźniej
+        // z chwili swojego zamknięcia. Dla ratio to różnica między parą cen z jednej chwili a zlepkiem.
+        Instant now = clock.instant();
+        Instant observedAt = update.closeTime().isBefore(now) ? update.closeTime() : now;
+        lastPrices.put(update.symbol(), new LastPrice(update.close(), observedAt));
         check(update, true);
+        checkRatiosLive(update, now);
+    }
+
+    private void checkRatiosLive(Candle update, Instant now) {
+        ActiveAlerts alerts = loadedOrNull();
+        if (alerts == null) {
+            return;
+        }
+        for (PriceAlert alert : alerts.ratiosOf(update.symbol())) {
+            ratio(alert.symbol(), alert.quote(), now, MAX_RATIO_LEG_AGE)
+                    .ifPresent(ratio -> fireIfReached(alerts, alert, ratio, update, true));
+        }
+    }
+
+    private void fireIfReached(ActiveAlerts alerts, PriceAlert alert, BigDecimal ratio, Candle candle, boolean live) {
+        if (alert.direction().reachedBy(ratio, alert.target())) {
+            alerts.remove(alert);
+            fire(alert, ratio, candle, live);
+        }
     }
 
     /**
@@ -285,14 +434,49 @@ public class PriceAlertService {
             lastPrices.put(candle.symbol(), new LastPrice(candle.close(), candle.closeTime()));
         }
         check(candle, false);
+        checkRatiosClosed(candle);
     }
 
-    private void check(Candle candle, boolean live) {
-        Map<Symbol, List<Watched>> alerts = loadedOrNull();
+    /**
+     * Zamknięcie jednej nogi: zapamiętane, a gdy druga ma już zamknięcie tej samej świecy — ratio z
+     * obu. Świeca zamknięta przed utworzeniem alertu się nie liczy; trwająca w chwili utworzenia tak,
+     * bo jej zamknięcie padło później.
+     */
+    private void checkRatiosClosed(Candle candle) {
+        ActiveAlerts alerts = loadedOrNull();
         if (alerts == null) {
             return;
         }
-        List<Watched> watched = alerts.get(candle.symbol());
+        List<PriceAlert> ratios = alerts.ratiosOf(candle.symbol());
+        if (ratios.isEmpty()) {
+            closes.remove(candle.symbol());
+            return;
+        }
+        NavigableMap<Instant, BigDecimal> own = closes.computeIfAbsent(candle.symbol(), s -> new TreeMap<>());
+        own.put(candle.openTime(), candle.close());
+        if (own.size() > MAX_CLOSES) {
+            own.pollFirstEntry();
+        }
+        for (PriceAlert alert : ratios) {
+            BigDecimal base = closeAt(alert.symbol(), candle.openTime());
+            BigDecimal quote = closeAt(alert.quote(), candle.openTime());
+            if (base != null && quote != null && candle.closeTime().isAfter(alert.createdAt())) {
+                fireIfReached(alerts, alert, divide(base, quote), candle, false);
+            }
+        }
+    }
+
+    private BigDecimal closeAt(Symbol symbol, Instant openTime) {
+        NavigableMap<Instant, BigDecimal> own = closes.get(symbol);
+        return own == null ? null : own.get(openTime);
+    }
+
+    private void check(Candle candle, boolean live) {
+        ActiveAlerts alerts = loadedOrNull();
+        if (alerts == null) {
+            return;
+        }
+        List<Watched> watched = alerts.byMarket.get(candle.symbol());
         if (watched == null || watched.isEmpty()) {
             return;
         }
@@ -349,12 +533,21 @@ public class PriceAlertService {
         publisher.send(PriceAlertMessages.triggered(alert, name, price, now, detectedLate));
     }
 
+    /** Aktywne alerty na potrzeby komendy — ta, inaczej niż strumień, ma odpowiedzieć błędem. */
+    private ActiveAlerts loaded() {
+        ActiveAlerts alerts = loadedOrNull();
+        if (alerts == null) {
+            throw new IllegalStateException("Nie udalo sie wczytac aktywnych alertow cenowych");
+        }
+        return alerts;
+    }
+
     /**
      * Aktywne alerty z bazy, wczytane raz i potem trzymane w pamięci. Gdy baza nie odpowiada —
      * {@code null} i kolejna próba najwcześniej za minutę, żeby strumień (dziesiątki aktualizacji
      * na sekundę) nie pytał bazy przy każdej.
      */
-    private Map<Symbol, List<Watched>> loadedOrNull() {
+    private ActiveAlerts loadedOrNull() {
         if (active != null) {
             return active;
         }
@@ -363,13 +556,10 @@ public class PriceAlertService {
             return null;
         }
         try {
-            Map<Symbol, List<Watched>> loaded = new HashMap<>();
-            for (PriceAlert alert : repository.findActive()) {
-                loaded.computeIfAbsent(alert.symbol(), s -> new ArrayList<>()).add(new Watched(alert, null));
-            }
+            ActiveAlerts loaded = new ActiveAlerts();
+            repository.findActive().forEach(alert -> loaded.add(alert, null));
             active = loaded;
-            log.info("Wczytano {} aktywnych alertow cenowych",
-                    loaded.values().stream().mapToInt(List::size).sum());
+            log.info("Wczytano {} aktywnych alertow cenowych", loaded.all().count());
             return active;
         } catch (RuntimeException e) {
             nextLoadAttempt = now.plus(RELOAD_RETRY);

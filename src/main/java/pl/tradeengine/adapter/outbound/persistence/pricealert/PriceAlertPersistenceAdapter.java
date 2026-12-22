@@ -27,10 +27,11 @@ public class PriceAlertPersistenceAdapter implements PriceAlertRepository {
 
     @Override
     @Transactional
-    public PriceAlert create(Symbol symbol, BigDecimal target, PriceAlertDirection direction, String note,
+    public PriceAlert create(Symbol symbol, Symbol quote, BigDecimal target, PriceAlertDirection direction, String note,
                              BigDecimal referencePrice, Instant createdAt) {
         PriceAlertEntity entity = new PriceAlertEntity();
         entity.setSymbol(symbol.code());
+        entity.setQuoteSymbol(quote == null ? null : quote.code());
         entity.setTargetPrice(target);
         entity.setDirection(direction);
         entity.setNote(note);
@@ -85,8 +86,9 @@ public class PriceAlertPersistenceAdapter implements PriceAlertRepository {
     }
 
     private static PriceAlert toDomain(PriceAlertEntity entity) {
-        return new PriceAlert(entity.getId(), new Symbol(entity.getSymbol()), entity.getTargetPrice(),
-                entity.getDirection(), entity.getNote(), entity.getReferencePrice(),
+        return new PriceAlert(entity.getId(), new Symbol(entity.getSymbol()),
+                entity.getQuoteSymbol() == null ? null : new Symbol(entity.getQuoteSymbol()),
+                entity.getTargetPrice(), entity.getDirection(), entity.getNote(), entity.getReferencePrice(),
                 entity.getCreatedAt().toInstant());
     }
 }

@@ -16,8 +16,12 @@ import java.util.Optional;
  */
 public interface PriceAlertRepository {
 
-    /** Zapisuje nowy, aktywny alert i oddaje go z nadanym numerem. */
-    PriceAlert create(Symbol symbol, BigDecimal target, PriceAlertDirection direction, String note,
+    /**
+     * Zapisuje nowy, aktywny alert i oddaje go z nadanym numerem.
+     *
+     * @param quote drugi rynek przy alercie na ratio {@code symbol/quote}; {@code null} = zwykły alert na cenę
+     */
+    PriceAlert create(Symbol symbol, Symbol quote, BigDecimal target, PriceAlertDirection direction, String note,
                       BigDecimal referencePrice, Instant createdAt);
 
     /** Aktywne alerty w kolejności numerów. */

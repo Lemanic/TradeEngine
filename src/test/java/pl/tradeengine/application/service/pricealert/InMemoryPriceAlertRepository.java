@@ -28,9 +28,9 @@ public class InMemoryPriceAlertRepository implements PriceAlertRepository {
     private boolean failMarking;
 
     @Override
-    public PriceAlert create(Symbol symbol, BigDecimal target, PriceAlertDirection direction, String note,
+    public PriceAlert create(Symbol symbol, Symbol quote, BigDecimal target, PriceAlertDirection direction, String note,
                              BigDecimal referencePrice, Instant createdAt) {
-        PriceAlert alert = new PriceAlert(nextId++, symbol, target, direction, note, referencePrice, createdAt);
+        PriceAlert alert = new PriceAlert(nextId++, symbol, quote, target, direction, note, referencePrice, createdAt);
         active.put(alert.id(), alert);
         return alert;
     }

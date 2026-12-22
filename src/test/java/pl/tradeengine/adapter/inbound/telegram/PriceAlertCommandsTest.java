@@ -172,7 +172,7 @@ class PriceAlertCommandsTest {
     void aStorageFailureAnswersInsteadOfStayingSilent() {
         PriceAlertService failing = new PriceAlertService(new InMemoryPriceAlertRepository() {
             @Override
-            public PriceAlert create(Symbol symbol, BigDecimal target,
+            public PriceAlert create(Symbol symbol, Symbol quote, BigDecimal target,
                                      pl.tradeengine.domain.model.pricealert.PriceAlertDirection direction,
                                      String note, BigDecimal referencePrice, Instant createdAt) {
                 throw new IllegalStateException("baza niedostepna");
@@ -335,5 +335,27 @@ class PriceAlertCommandsTest {
             assertThat(answer.toast()).startsWith("Błąd anulowania #1");
             assertThat(answer.edit()).isEmpty();
         });
+    }
+
+    // --- ratio -----------------------------------------------------------------------------------
+
+    @Test
+    void twoMarketsWithASlashAreARatio() {
+        BotReply reply = command.handle("/alert btc/pepe 12000000000,5 wybicie z range").orElseThrow();
+
+        assertThat(reply.text()).startsWith("🔔 Alert #1 ustawiony\nBTC/PEPE ↑ 12000000000.5");
+        assertThat(reply.buttons()).containsExactly(new BotReply.Button("❌ Anuluj #1", "pa:del:1"));
+        assertThat(stored().symbol()).isEqualTo(BTC.symbol());
+        assertThat(stored().quote()).isEqualTo(PEPE.symbol());
+        assertThat(stored().note()).isEqualTo("wybicie z range");
+        assertThat(command.handle("/alerts").orElseThrow().buttons())
+                .containsExactly(new BotReply.Button("❌ #1 BTC/PEPE ↑ 12000000000.5", "pa:list-del:1"));
+    }
+
+    @Test
+    void aPlainAlertHasNoSecondMarket() {
+        handle("/alert btc 45123");
+
+        assertThat(stored().isRatio()).isFalse();
     }
 }
