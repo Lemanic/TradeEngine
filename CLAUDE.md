@@ -1169,6 +1169,8 @@ set by the service configuration, not by a unit's `WorkingDirectory`.
 The flow end to end, in Polish, is `docs/deploy.md`. The application runs as the Windows service
 `tradeengine` (WinSW 2.15.0), installed once by `deploy/windows/install.ps1` and updated by
 `deploy/windows/deploy.ps1` from GitHub releases (see [CI and releases](#ci-and-releases-github-actions)).
+**A tag is a deploy**: the Task Scheduler task `tradeengine-deploy` (`deploy/windows/schedule.ps1`, registered by
+`install.ps1` after a successful first deploy) runs `deploy.ps1 -Scheduled` every 5 minutes.
 
 - **The working directory is the one the jar always ran from**: the dry-run state files
   (`accumulation-*.json`) are relative to it, and in another directory the dry runs would open new
@@ -1183,12 +1185,25 @@ The flow end to end, in Polish, is `docs/deploy.md`. The application runs as the
   8080. On timeout it puts `tradeengine.jar.bak` back; exit codes 0/1/2/3 are in its header.
 - **Never move the actuator onto 8080 or expose more endpoints** than `health, info`: the portfolio
   host would serve them to anyone past Access.
+- **The scheduled run must never be worse than a manual one**, hence three rules in `deploy.ps1 -Scheduled`
+  (state in `deploy-state\` of the application directory): a release that failed (rolled back, not up, or
+  refused) is skipped until a newer one — otherwise it is retried and rolled back every 5 minutes; after
+  `-Rollback`, `-Version` or `-Hold` it does nothing until `-Resume` or a plain `deploy.ps1` — otherwise it undoes
+  the manual choice within minutes; a service that is stopped or not on automatic start is left alone — the
+  first-deploy fallback in `docs/deploy.md` stops it to run the old jar. A no-op run writes nothing to
+  `deploy.log`, only `logs\deploy-last-run.txt`. A download failure is not a failed release.
+- The release carries only the jar: **`deploy.ps1` does not update itself** on the machine; a change to it is
+  copied there by hand (remote access: Tailscale + OpenSSH, `docs/deploy.md`).
 - `deploy/windows/test/deploy-e2e.ps1`, run by `.github/workflows/deploy-test.yml` on
   `windows-latest` (Windows PowerShell 5.1, dev profile), installs the service and runs upgrade,
   no-op, a release that fails at startup (rolled back), a bad checksum, a jar with the wrong
-  `build.version`, manual rollback and a crash restart. Change the scripts only with it green.
+  `build.version`, manual rollback, a crash restart, the three scheduled rules and the real task (as SYSTEM,
+  deploying a release published mid-test). Change the scripts only with it green.
 - **The scripts are UTF-8 with a BOM** — Windows PowerShell 5.1 reads a file without one as ANSI and
   mangles the Polish text and emoji in the Telegram messages. Keep the BOM when editing.
+- Two Windows PowerShell 5.1 traps that already broke these scripts once: a `[string]` parameter turns any object
+  assigned to it into text (`$AppDir = Resolve-Path …` then `.Path` fails under strict mode), and a program's
+  redirected stderr (`2>&1`, `*> $null`) becomes an error that `$ErrorActionPreference = 'Stop'` throws.
 - Stop the jar running in a terminal window before installing: two Telegram bots on one token fight
   with `409` (`install.ps1` refuses while port 8080 is taken).
 

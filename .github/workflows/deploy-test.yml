@@ -1,5 +1,6 @@
-# install.ps1 + deploy.ps1 on a real Windows machine: WinSW service, upgrade, the same version again, a broken
-# release rolled back, refused downloads, manual rollback, crash restart (deploy/windows/test/deploy-e2e.ps1).
+# install.ps1 + deploy.ps1 + schedule.ps1 on a real Windows machine: WinSW service, upgrade, the same version again, a
+# broken release rolled back, refused downloads, manual rollback, crash restart, then the scheduled runs (hold, failed
+# releases skipped, a stopped service left alone) and the real Task Scheduler task (deploy/windows/test/deploy-e2e.ps1).
 # Windows PowerShell 5.1, as on the prod machine; dev profile (H2) instead of prod.
 name: Deploy scripts (Windows)
 
@@ -33,7 +34,7 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Build three releases
+      - name: Build releases
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -51,6 +52,8 @@ jobs:
           Add-Content 'src\main\resources\application-dev.yml' "`nbroken-for-the-deploy-test: [unclosed"
           Release '3.0.0' "$env:RUNNER_TEMP\rel"
           git checkout -- src/main/resources/application-dev.yml
+          # Published only during the test, for the scheduled task to find.
+          Release '4.0.0' "$env:RUNNER_TEMP\rel-later"
 
           $bad = "$env:RUNNER_TEMP\rel-bad"
           New-Item -ItemType Directory -Force -Path "$bad\9.9.9", "$bad\8.8.8" | Out-Null
@@ -58,12 +61,13 @@ jobs:
           Set-Content "$bad\9.9.9\tradeengine.jar.sha256" ('0' * 64 + '  tradeengine.jar')
           Copy-Item "$env:RUNNER_TEMP\rel\2.0.0\*" "$bad\8.8.8\"
 
-      - name: Install, deploy, roll back
+      - name: Install, deploy, roll back, schedule
         shell: powershell
         run: |
           # setup-java put java on this step's PATH; the service runs as LocalSystem, which does not see it,
           # but install.ps1 writes the absolute path into the service configuration.
-          & .\deploy\windows\test\deploy-e2e.ps1 -ReleaseDir "$env:RUNNER_TEMP\rel" -BadReleaseDir "$env:RUNNER_TEMP\rel-bad"
+          & .\deploy\windows\test\deploy-e2e.ps1 -ReleaseDir "$env:RUNNER_TEMP\rel" -BadReleaseDir "$env:RUNNER_TEMP\rel-bad" `
+            -LaterReleaseDir "$env:RUNNER_TEMP\rel-later"
           exit $LASTEXITCODE
 
       - name: Logs

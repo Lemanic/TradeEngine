@@ -10,14 +10,26 @@
         .\deploy.ps1                      # newest release on GitHub
         .\deploy.ps1 -Version 2026.12.22  # a given release (also the way to go back further than one version)
         .\deploy.ps1 -Rollback            # swap back to the previous jar (tradeengine.jar <-> tradeengine.jar.bak)
+        .\deploy.ps1 -Hold / -Resume      # stop / restart the automatic deploys of the scheduled task
+
+    The scheduled task (schedule.ps1) runs it every few minutes with -Scheduled, which differs from a run by hand:
+    - it acts only when the newest release differs from deployed-version.txt and the service is Running with start
+      type Automatic - a service stopped on purpose (or set to manual start) is never started by it;
+    - a release that failed (rolled back, not running, or refused: checksum, build.version) is skipped until a newer
+      one appears - otherwise it would be retried, and rolled back, every few minutes. By hand it is tried again;
+    - after -Rollback, -Version or -Hold it does nothing until -Resume (or a plain .\deploy.ps1, which means "the
+      newest release" too); a newer release waiting meanwhile is reported once on Telegram;
+    - a run that does nothing writes nothing to logs\deploy.log; logs\deploy-last-run.txt always says what the
+      last run (scheduled or not) did.
 
     Steps: newest/given release -> nothing to do if it already runs -> download tradeengine.jar + .sha256 -> SHA-256
     and build.version inside the jar must match -> optional attestation check (gh) -> stop service -> current jar
     becomes tradeengine.jar.bak -> new jar -> start -> wait for /actuator/health UP and /actuator/info = new version
     -> on timeout: previous jar back, start, check again. A Telegram message reports the outcome.
 
-    Exit codes: 0 deployed (or already running), 1 failed and rolled back, 2 failed and NOT running (no previous jar,
-    or the rollback failed too: start it by hand), 3 refused before touching anything (download, checksum, version).
+    Exit codes: 0 deployed (or already running, or nothing to do on schedule), 1 failed and rolled back, 2 failed and
+    NOT running (no previous jar, or the rollback failed too: start it by hand), 3 refused before touching anything
+    (download, checksum, version).
 
     Schema migrations run inside the new jar (Flyway) at its start. A rollback keeps the migrated schema: fine for
     additive migrations, which is what every migration should be.
@@ -35,7 +47,11 @@ param(
     [int]$StartTimeoutSec = 300,
     [string]$ServiceName = 'tradeengine',
     [switch]$RequireAttestation,
-    [switch]$NoNotify
+    [switch]$NoNotify,
+    # Set by the scheduled task (schedule.ps1); see above.
+    [switch]$Scheduled,
+    [switch]$Hold,
+    [switch]$Resume
 )
 
 Set-StrictMode -Version 2.0
@@ -54,8 +70,15 @@ $BakVersionFile = Join-Path $AppDir 'deployed-version.txt.bak'
 $OlderBak = Join-Path $AppDir 'tradeengine.jar.bak2'
 $OlderBakVersionFile = Join-Path $AppDir 'deployed-version.txt.bak2'
 
-New-Item -ItemType Directory -Force -Path $LogDir, $DownloadDir | Out-Null
+# What the scheduled runs must remember between runs.
+$StateDir = Join-Path $AppDir 'deploy-state'
+$HoldFile = Join-Path $StateDir 'hold.txt'
+$HoldNotifiedFile = Join-Path $StateDir 'hold-notified.txt'
+$FailedFile = Join-Path $StateDir 'failed-versions.txt'
+
+New-Item -ItemType Directory -Force -Path $LogDir, $DownloadDir, $StateDir | Out-Null
 $LogFile = Join-Path $LogDir 'deploy.log'
+$LastRunFile = Join-Path $LogDir 'deploy-last-run.txt'
 
 function Write-Log([string]$Message, [string]$Level = 'INFO') {
     $line = '{0} {1,-5} {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
@@ -225,10 +248,13 @@ function Get-VerifiedJar($Release) {
 
     $expected = ((Get-Content -Path $shaPath -Raw).Trim() -split '\s+')[0]
     $actual = (Get-FileHash -Path $jarPath -Algorithm SHA256).Hash
-    if ($actual -ne $expected) { throw "SHA-256 mismatch: file $actual, release says $expected" }
+    # InvalidDataException = the release itself is wrong (remembered as failed); anything else may pass (network).
+    if ($actual -ne $expected) { throw (New-Object IO.InvalidDataException("SHA-256 mismatch: file $actual, release says $expected")) }
 
     $inside = Get-JarVersion $jarPath
-    if ($inside -ne $Release.Version) { throw "The jar says build.version '$inside', the release is '$($Release.Version)'" }
+    if ($inside -ne $Release.Version) {
+        throw (New-Object IO.InvalidDataException("The jar says build.version '$inside', the release is '$($Release.Version)'"))
+    }
 
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     if ($gh -and -not $ReleaseDir) {
@@ -249,6 +275,44 @@ function Get-VerifiedJar($Release) {
     return $jarPath
 }
 
+function Get-Hold {
+    if (Test-Path $HoldFile) { return (Get-Content -Path $HoldFile -Raw).Trim() }
+    return $null
+}
+
+function Set-Hold([string]$Reason) {
+    Set-Content -Path $HoldFile -Value ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), $Reason) -Encoding UTF8
+    Remove-Item -Path $HoldNotifiedFile -Force -ErrorAction SilentlyContinue
+    Write-Log "Automatic deploys on hold until deploy.ps1 -Resume ($Reason)"
+}
+
+function Clear-Hold {
+    Remove-Item -Path $HoldFile, $HoldNotifiedFile -Force -ErrorAction SilentlyContinue
+}
+
+function Get-FailedVersions {
+    if (Test-Path $FailedFile) { return @(Get-Content -Path $FailedFile | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+    return @()
+}
+
+function Add-FailedVersion([string]$Failed) {
+    if ($Failed -and ((Get-FailedVersions) -notcontains $Failed)) { Add-Content -Path $FailedFile -Value $Failed -Encoding ASCII }
+}
+
+function Remove-FailedVersion([string]$Deployed) {
+    $rest = @(Get-FailedVersions | Where-Object { $_ -ne $Deployed })
+    if ($rest.Count -gt 0) { Set-Content -Path $FailedFile -Value $rest -Encoding ASCII }
+    else { Remove-Item -Path $FailedFile -Force -ErrorAction SilentlyContinue }
+}
+
+# Every run ends here: logs\deploy-last-run.txt says what the last one did, also when it wrote nothing to deploy.log.
+function Exit-Run([int]$Code, [string]$Outcome) {
+    $kind = if ($Scheduled) { 'scheduled' } else { 'manual' }
+    Set-Content -Path $LastRunFile -Encoding UTF8 `
+        -Value ('{0} {1} exit {2}: {3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $kind, $Code, $Outcome)
+    exit $Code
+}
+
 function Remove-OldDownloads {
     Get-ChildItem -Path $DownloadDir -Directory | Sort-Object LastWriteTime -Descending |
         Select-Object -Skip 3 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
@@ -257,21 +321,47 @@ function Remove-OldDownloads {
 # ── main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 # One deploy at a time: a manual run and the scheduled one must not swap jars under each other.
-$mutex = New-Object Threading.Mutex($false, 'Global\tradeengine-deploy')
-if (-not $mutex.WaitOne(0)) { Write-Log 'Another deploy is running - exiting' 'WARN'; exit 3 }
+$mutex = $null
+$owned = $false
+try {
+    $mutex = New-Object Threading.Mutex($false, 'Global\tradeengine-deploy')
+    $owned = $mutex.WaitOne(0)
+} catch [Threading.AbandonedMutexException] {
+    $owned = $true    # the previous holder died without releasing it; it is ours now
+} catch {
+    $owned = $false   # held by a run under another account (the task as SYSTEM) and not ours to open
+}
+if (-not $owned) {
+    if ($Scheduled) { Exit-Run 0 'another deploy is running' }
+    Write-Log 'Another deploy is running - exiting' 'WARN'
+    Exit-Run 3 'another deploy is running'
+}
 
 try {
     if (-not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
-        Write-Log "Service $ServiceName is not installed - run install.ps1 first" 'ERROR'; exit 3
+        if (-not $Scheduled) { Write-Log "Service $ServiceName is not installed - run install.ps1 first" 'ERROR' }
+        Exit-Run 3 "service $ServiceName is not installed"
     }
     $host_ = $env:COMPUTERNAME
 
+    if ($Hold) {
+        Set-Hold 'deploy.ps1 -Hold'
+        Exit-Run 0 'automatic deploys put on hold'
+    }
+    if ($Resume) {
+        Clear-Hold
+        Write-Log 'Automatic deploys resumed: the next scheduled run takes the newest release'
+        Exit-Run 0 'automatic deploys resumed'
+    }
+
     if ($Rollback) {
-        if (-not (Test-Path $Bak)) { Write-Log 'No tradeengine.jar.bak - nothing to roll back to' 'ERROR'; exit 3 }
+        if (-not (Test-Path $Bak)) { Write-Log 'No tradeengine.jar.bak - nothing to roll back to' 'ERROR'; Exit-Run 3 'nothing to roll back to' }
         $current = Read-VersionFile $VersionFile
         $previous = Read-VersionFile $BakVersionFile
         if (-not $previous) { $previous = Get-JarVersion $Bak }
         Write-Log "Manual rollback: $current -> $previous"
+        # Otherwise the next scheduled run would deploy the newest release again within minutes.
+        Set-Hold "manual rollback to $previous"
         Stop-App
         $swap = "$Jar.swap"
         Move-Item -Path $Jar -Destination $swap -Force
@@ -281,35 +371,82 @@ try {
         if ($current) { Set-Content -Path $BakVersionFile -Value $current -Encoding ASCII }
         Start-App
         if (Wait-Healthy $previous $StartTimeoutSec) {
-            Write-Log "Rolled back to $previous" ; Send-Telegram "↩️ TradeEngine: cofnięte do $previous (z $current) na $host_"
-            exit 0
+            Write-Log "Rolled back to $previous"
+            Send-Telegram "↩️ TradeEngine: cofnięte do $previous (z $current) na $host_. Automatyczny deploy wstrzymany — wznowienie: deploy.ps1 -Resume"
+            Exit-Run 0 "rolled back to $previous"
         }
         Show-LogTail
         Send-Telegram "🛑 TradeEngine: cofnięcie do $previous NIE wstało na $host_ — sprawdź ręcznie"
-        exit 2
+        Exit-Run 2 "rollback to $previous did not come up"
+    }
+
+    if ($Scheduled) {
+        # A service stopped on purpose, or set to manual start (docs/deploy.md, first deploy failed), stays as it is.
+        $service = Get-Service -Name $ServiceName
+        if ($service.Status -ne 'Running' -or $service.StartType -ne 'Automatic') {
+            Exit-Run 0 "service is $($service.Status), start type $($service.StartType) - not touching it"
+        }
     }
 
     try {
         $release = Resolve-Release $Version
     } catch {
-        Write-Log "Cannot read the release: $($_.Exception.Message)" 'ERROR'; exit 3
+        if ($Scheduled) { Exit-Run 3 "cannot read the release: $($_.Exception.Message)" }
+        Write-Log "Cannot read the release: $($_.Exception.Message)" 'ERROR'
+        Exit-Run 3 'cannot read the release'
     }
     $target = $release.Version
+
+    if ($Scheduled) {
+        $deployed = Read-VersionFile $VersionFile
+        $held = Get-Hold
+        if ($held) {
+            if ($target -ne $deployed -and (Read-VersionFile $HoldNotifiedFile) -ne $target) {
+                Set-Content -Path $HoldNotifiedFile -Value $target -Encoding ASCII
+                Write-Log "Release $target is waiting: automatic deploys are on hold ($held)" 'WARN'
+                Send-Telegram "⏸ TradeEngine: release $target czeka na $host_ — automatyczny deploy wstrzymany ($held). Wznowienie: deploy.ps1 -Resume"
+            }
+            Exit-Run 0 "on hold ($held); newest release $target, deployed $deployed"
+        }
+        if ($target -eq $deployed) { Exit-Run 0 "$target already deployed" }
+        if ((Get-FailedVersions) -contains $target) {
+            Exit-Run 0 "$target failed before - skipped until a newer release (by hand: deploy.ps1 -Version $target)"
+        }
+    } elseif (-not $Version -and (Get-Hold)) {
+        # A plain run by hand asks for the newest release - which is what the automatic deploys do.
+        Clear-Hold
+        Write-Log 'Hold lifted: the newest release was asked for by hand'
+    }
+
     $running = Get-RunningVersion
     if (-not $running -and (Get-Service -Name $ServiceName).Status -eq 'Running') { $running = Read-VersionFile $VersionFile }
 
     if ($running -eq $target -and -not $Force) {
         Write-Log "Already running $target - nothing to do"
-        exit 0
+        Set-Content -Path $VersionFile -Value $target -Encoding ASCII
+        Exit-Run 0 "already running $target"
     }
     Write-Log "Deploying $target (running now: $(if ($running) { $running } else { 'nothing / unknown' }))"
 
     try {
         $newJar = Get-VerifiedJar $release
-    } catch {
+    } catch [IO.InvalidDataException] {
+        Add-FailedVersion $target
         Write-Log "Refused $target before touching anything: $($_.Exception.Message)" 'ERROR'
         Send-Telegram "⚠️ TradeEngine: deploy $target odrzucony przed podmianą — $($_.Exception.Message)"
-        exit 3
+        Exit-Run 3 "refused $target"
+    } catch {
+        # A download or gh failure says nothing about the release: the next scheduled run tries again, quietly.
+        Write-Log "Could not get $target, nothing touched: $($_.Exception.Message)" 'WARN'
+        if (-not $Scheduled) { Send-Telegram "⚠️ TradeEngine: nie udało się pobrać $target — $($_.Exception.Message)" }
+        Exit-Run 3 "could not get $target"
+    }
+
+    $pinned = ''
+    if ($Version -and -not $Scheduled) {
+        # A version chosen by hand stays until -Resume; the scheduled run would replace it with the newest one.
+        Set-Hold "deploy.ps1 -Version $target"
+        $pinned = ' Automatyczny deploy wstrzymany — wznowienie: deploy.ps1 -Resume'
     }
 
     Stop-App
@@ -331,23 +468,26 @@ try {
     if (Wait-Healthy $target $StartTimeoutSec) {
         Write-Log "Deployed $target"
         Remove-Item -Path $OlderBak, $OlderBakVersionFile -Force -ErrorAction SilentlyContinue
-        Send-Telegram "✅ TradeEngine $target wdrożony na $host_"
+        Remove-FailedVersion $target
+        Send-Telegram "✅ TradeEngine $target wdrożony na $host_.$pinned"
         Remove-OldDownloads
-        exit 0
+        Exit-Run 0 "deployed $target"
     }
 
+    # Remembered, so that the scheduled run does not retry it every few minutes; a newer release is tried normally.
+    Add-FailedVersion $target
     Show-LogTail
     if (Restore-Previous "Version $target did not come up.") {
         $back = Read-VersionFile $VersionFile
         Write-Log "Deploy of $target FAILED, rolled back to $back" 'ERROR'
-        Send-Telegram "❌ TradeEngine: deploy $target nieudany, wróciłem do $back na $host_ (log: logs\deploy.log)"
-        exit 1
+        Send-Telegram "❌ TradeEngine: deploy $target nieudany, wróciłem do $back na $host_ (log: logs\deploy.log). Ta wersja nie będzie ponawiana automatycznie."
+        Exit-Run 1 "$target failed, rolled back to $back"
     }
     Show-LogTail
     Write-Log "Deploy of $target FAILED and the application is NOT running" 'ERROR'
     Send-Telegram "🛑 TradeEngine: deploy $target nieudany i aplikacja NIE działa na $host_ — wymaga ręcznej interwencji"
-    exit 2
+    Exit-Run 2 "$target failed and the application is not running"
 } finally {
-    $mutex.ReleaseMutex()
-    $mutex.Dispose()
+    if ($owned) { $mutex.ReleaseMutex() }
+    if ($mutex) { $mutex.Dispose() }
 }
