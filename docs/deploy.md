@@ -93,6 +93,35 @@ Inne:
 5. Pierwszy start z Flywayem: w logu `Migrating schema "public" to version "1"`, w bazie tabela
    `flyway_schema_history` z wierszami `0` (baseline) i `1`.
 
+### Gdy pierwszy deploy się nie uda
+
+Przy pierwszym deployu nie ma do czego wrócić: `tradeengine.jar.bak` powstaje dopiero przy drugim, a dotychczasowej
+jarki z Dysku skrypt nie podstawi — nie ma actuatora, więc nie przeszłaby sprawdzenia. Kończy się kodem 2 i 🛑,
+a usługa ustawiona na automatyczny start podnosi zepsutą jarkę w kółko. Dlatego **przed instalacją nie kasować
+starej jarki ani sposobu, w jaki była uruchamiana**.
+
+1. Zatrzymać usługę i wyłączyć jej automatyczny start (inaczej wróci po restarcie Windowsa albo po awarii i będą
+   dwa boty Telegrama oraz zajęty port 8080):
+   ```
+   Stop-Service tradeengine
+   sc.exe config tradeengine start= demand
+   ```
+2. Uruchomić starą jarkę tak jak dotąd, w tym samym katalogu. Deploy nie rusza plików kont na sucho
+   (`accumulation-*.json`). Schemat po V1 tylko się rozszerzył (tabele, kolumny, pełne CHECK-i enumów), więc stara
+   jarka przechodzi na nim `validate`; nieudana migracja niczego nie zostawia — Postgres cofa ją w całości.
+3. Przyczyna: `logs\deploy.log` i `logs\tradeengine-service.out.log` (ostatnie 40 linii skrypt wypisał już na
+   ekran). Najczęściej:
+   - nierozwiązane `${…}` — usługa nie widzi zmiennych User, punkt 4 instalacji (`-CopyUserVariables`);
+   - błąd Flywaya — wersja Postgresa albo brak prawa `DB_USER` do tworzenia tabel;
+     `SELECT * FROM flyway_schema_history` mówi, czy cokolwiek się wykonało.
+4. Po naprawie: zatrzymać starą jarkę (Ctrl+C), przywrócić automatyczny start i powtórzyć deploy:
+   ```
+   sc.exe config tradeengine start= delayed-auto
+   .\deploy.ps1
+   ```
+
+Po pierwszym udanym deployu ta procedura nie jest już potrzebna: nieudana wersja wraca sama do poprzedniej (kod 1, ❌).
+
 Niesprawdzone przed pierwszą instalacją (wszystko inne przechodzi test na Windowsie w CI): czy usługa na koncie
 użytkownika widzi jego zmienne User (stąd punkt 4), wersja Postgresa (Flyway 11.7) i uprawnienia `DB_USER` do
 tworzenia tabel.
