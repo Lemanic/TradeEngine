@@ -17,6 +17,21 @@ locally; substitute `mvn` where it is not.
 
 Java target is **25** (set in `pom.xml`, despite the README badge saying 21). Spring Boot 3.5.7. Lombok is enabled via the annotation processor.
 
+### CI and releases (GitHub Actions)
+
+- `.github/workflows/ci.yml` — `mvn verify` on every push (system Maven, no `mvnw`). Tests needing the
+  git-ignored `data/` skip themselves; the migration tests need no Docker.
+- `.github/workflows/release.yml` — a tag `v<numbers>` (e.g. `v2026.12.22`, a second one that day
+  `v2026.12.22.2`) **on a commit that is on master** builds, tests and publishes a GitHub Release with
+  `tradeengine.jar`, `tradeengine.jar.sha256` and a build provenance attestation
+  (`gh attestation verify tradeengine.jar --repo Lemanic/TradeEngine`). A tag on a branch fails the
+  workflow on purpose: prod will deploy the newest release.
+- The version comes from the tag: `pom.xml` has `<version>${revision}</version>` and the release passes
+  `-Drevision=<tag without v>`; locally it stays `0.0.1-SNAPSHOT`. `META-INF/build-info.properties`
+  in the jar carries it (`build.version`).
+- The repo is public, so the jar is public too. It holds no secrets — prod reads them from Windows
+  User variables.
+
 ### Required environment variables
 
 The dev profile is active by default (`application.yml`) and still reads these env vars at startup — without them the context fails to load:
