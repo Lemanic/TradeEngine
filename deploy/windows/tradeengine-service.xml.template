@@ -1,0 +1,37 @@
+<!--
+  WinSW 2.x configuration of the TradeEngine Windows service. install.ps1 fills the {{...}} placeholders and writes the
+  result as tradeengine-service.xml next to tradeengine-service.exe in the application directory. Edit the rendered
+  file on the machine only together with: tradeengine-service.exe refresh (or reinstall).
+  Reference: https://github.com/winsw/winsw/blob/v2.15.0/doc/xmlConfigFile.md
+-->
+<service>
+  <id>tradeengine</id>
+  <name>TradeEngine</name>
+  <description>TradeEngine (Spring Boot). Deployed by deploy.ps1 from GitHub releases.</description>
+
+  <executable>{{JAVA_EXE}}</executable>
+  <arguments>{{JVM_ARGS}} -jar "%BASE%\tradeengine.jar" --spring.profiles.active={{PROFILE}}</arguments>
+
+  <!-- The directory the jar always ran from: the dry-run state files (accumulation-*.json) are relative to it. -->
+  <workingdirectory>{{APP_DIR}}</workingdirectory>
+
+  <startmode>Automatic</startmode>
+  <!-- After the network and PostgreSQL are up; a start that still fails on the database is restarted below. -->
+  <delayedAutoStart>true</delayedAutoStart>
+
+  <onfailure action="restart" delay="20 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <onfailure action="restart" delay="5 min"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <!-- Stop = Ctrl+C to java, i.e. Spring's graceful shutdown (state files flushed, the Telegram bot unregistered),
+       then a kill after the timeout. -->
+  <stoptimeout>60 sec</stoptimeout>
+
+  <logpath>{{APP_DIR}}\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>10</keepFiles>
+  </log>
+{{EXTRA_ENV}}
+</service>

@@ -68,6 +68,12 @@
 		</dependency>
 		<!-- Migracje schematu (src/main/resources/db/migration). Włączone tylko w prod — dev i testy
 		     zostają na H2 z ddl-auto: create. -->
+		<!-- /actuator/health i /actuator/info: deploy.ps1 sprawdza po starcie, czy wstała właściwa wersja. W prod tylko na
+		     127.0.0.1:8091 (application-prod.yml), więc ani Cloudflare, ani WAF nie mają tu nic do roboty. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>org.flywaydb</groupId>
 			<artifactId>flyway-core</artifactId>

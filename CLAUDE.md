@@ -1162,8 +1162,35 @@ against the cwd, not against the jar), then the dashboard build in the directory
 **The production machine runs Windows**, which invalidates a few reflexes: there is no `sudo`, no
 peer auth and no `systemd`, so Postgres is entered with a password (`psql.exe` from
 `C:\Program Files\PostgreSQL\{version}\bin`, usually outside `PATH`), and the working directory is
-set by a .bat file, by "Start in" in Task Scheduler or by `AppDirectory` in NSSM — not by a unit's
-`WorkingDirectory`.
+set by the service configuration, not by a unit's `WorkingDirectory`.
+
+#### The Windows service and `deploy.ps1`
+
+The flow end to end, in Polish, is `docs/deploy.md`. The application runs as the Windows service
+`tradeengine` (WinSW 2.15.0), installed once by `deploy/windows/install.ps1` and updated by
+`deploy/windows/deploy.ps1` from GitHub releases (see [CI and releases](#ci-and-releases-github-actions)).
+
+- **The working directory is the one the jar always ran from**: the dry-run state files
+  (`accumulation-*.json`) are relative to it, and in another directory the dry runs would open new
+  accounts from zero. `install.ps1` refuses a directory without them (`-SkipStateCheck` to override).
+- **The service runs under the user's account**, so that it reads the same User variables the console
+  did. Whether a service really sees them is unverified until the first install; if not,
+  `install.ps1 -CopyUserVariables` writes them into the service's own environment (registry), and
+  then has to be repeated after every change of a variable.
+- **`deploy.ps1` checks the new version through the actuator** on `127.0.0.1:8091`
+  (`management.server` in `application-prod.yml`, pinned by `ActuatorEndpointsTest`): `/health` UP
+  and `/info` `build.version` equal to the release. Not reachable through the tunnel, which leads to
+  8080. On timeout it puts `tradeengine.jar.bak` back; exit codes 0/1/2/3 are in its header.
+- **Never move the actuator onto 8080 or expose more endpoints** than `health, info`: the portfolio
+  host would serve them to anyone past Access.
+- `deploy/windows/test/deploy-e2e.ps1`, run by `.github/workflows/deploy-test.yml` on
+  `windows-latest` (Windows PowerShell 5.1, dev profile), installs the service and runs upgrade,
+  no-op, a release that fails at startup (rolled back), a bad checksum, a jar with the wrong
+  `build.version`, manual rollback and a crash restart. Change the scripts only with it green.
+- **The scripts are UTF-8 with a BOM** — Windows PowerShell 5.1 reads a file without one as ANSI and
+  mangles the Polish text and emoji in the Telegram messages. Keep the BOM when editing.
+- Stop the jar running in a terminal window before installing: two Telegram bots on one token fight
+  with `409` (`install.ps1` refuses while port 8080 is taken).
 
 The dashboard path **must** then come from `PORTFOLIO_UI_DIR` (e.g.
 `file:C:/tradeengine/portfolio/`). The default `file:/opt/tradeengine/portfolio/` expands on
