@@ -29,6 +29,35 @@ Activate prod against PostgreSQL (`localhost:5432/postgres`) with `-Dspring.prof
 The portfolio module adds `CMC_API_KEY`, `PORTFOLIO_RABBY_ADDRESS` and
 `PORTFOLIO_TREZOR_EVM_ADDRESS` — all optional at startup, see [Portfolio module](#portfolio-module).
 Supply them outside the repository, in `config/application-{profile}.yml` (git-ignored).
+
+## Database schema (Flyway)
+
+The prod schema is built by **Flyway** from `src/main/resources/db/migration`, at startup, before
+Hibernate's `validate`. Nothing is run by hand before a jar any more. Flyway is on only in prod
+(`application-prod.yml`); dev and tests stay on H2 with `ddl-auto: create`.
+
+- **A schema change is a new migration** `V<n>__what.sql` in the same PR as the entity change:
+  a new table, column, index, or a value added to an enum stored in one of the four oldest tables
+  (below). Never edit a migration that is already on master — Flyway checksums it and refuses to
+  start.
+- **V1 is special: it converges any earlier state.** Prod existed before Flyway, built by hand from
+  `sql/*.sql`, and which of those scripts ran there is not known for sure. So prod is baselined at
+  **0, not 1** (`spring.flyway.baseline-version` in `application.yml`), V1 runs there like on an
+  empty database, and everything in it is idempotent and additive (`IF NOT EXISTS`). From V2 on,
+  migrations are ordinary.
+- **Enum CHECKs of the four oldest tables** (`divergence_signal`, `fvg_zone`, `market_bias`,
+  `swing_point`): Hibernate created them with the enum values of the day, `validate` never reads
+  them, and a new value fails only as an INSERT at runtime. V1 replaces every one of them — whatever
+  it is called — with `<table>_<column>_check` holding the full current enum, `NOT VALID` (new rows
+  are checked, old ones are not, so a row with a value since removed cannot stop the start).
+  **A new enum value needs a migration doing the same**; `FlywayMigrationTest` fails until there is
+  one. The newer tables (from `sql/*.sql`) have no enum CHECKs.
+- `sql/*.sql` is **history** now: everything in it is in V1. `sql/check_prod_tables.sql` and the
+  other read-only queries are still useful for looking around.
+- The first start with Flyway on prod creates `flyway_schema_history` with a `0 BASELINE` row and a
+  `1` row. Afterwards `SELECT version, description, success FROM flyway_schema_history` is the
+  answer to "what ran on prod".
+
 ## Testing
 
 ### Stack
@@ -93,6 +122,21 @@ Relevant whenever a scenario test is green: the in-memory fakes and the real ada
 direction gate in `GrinderStrategyScenario` (lines 93 and 192) is always permissive and its two FVG
 branches cannot be tested at all. These boundaries can only be pinned for real with a
 `@DataJpaTest` on the adapters, which does not exist yet.
+
+### Migrations run on a real PostgreSQL
+
+The `@DataJpaTest`s on H2 build the schema from the entities, so they never see a migration.
+`src/test/java/pl/tradeengine/db/` does: `TestPostgres` starts an embedded PostgreSQL (zonky,
+binaries from Maven Central — **no Docker**, so it runs in CI too; major version in `pom.xml`).
+
+- `EmptyDatabaseSchemaTest` — a new machine: the migrations alone must satisfy Hibernate's
+  `validate` for every entity. A new entity or column without a migration fails here.
+- `PreFlywayProdSchemaTest` — the first prod start with Flyway, on `db/pre-flyway-prod.sql`, a
+  reproduction of the hand-built prod made deliberately worse (old enum CHECKs, one under an odd
+  name, missing tables and columns, rows).
+- `FlywayMigrationTest` — the same with the Flyway API: baseline at 0, rows survive, V1 run again
+  changes nothing, every enum CHECK equals its Java enum. It reads `spring.flyway.*` from
+  `application.yml` rather than keeping a copy.
 
 ### What NOT to test
 - DTOs and Lombok-generated code
@@ -203,14 +247,14 @@ Things that are not obvious from the code:
 - `symbol` in the YAML must be the name TradingView sends today (`syminfo.ticker`) — mutes and
   signal history match it exactly. The prod names are an assumption until confirmed.
 
-**Deploy order:** `sql/market_candle_schema.sql` and `sql/shadow_divergence_schema.sql` **before**
-the jar — prod runs `validate` and the entities are scanned whether the flag is on or off.
+The tables (`market_candle`, `shadow_divergence`) exist whether the flag is on or off — the
+entities are scanned either way, and prod runs `validate`; they come from the Flyway migrations.
 
-**Adding a value to `Timeframe` needs a prod migration too.** The original tables
-(`divergence_signal`, `fvg_zone`, `market_bias`, `swing_point`) carry Hibernate-generated
+**Adding a value to `Timeframe` needs a migration too.** The original tables
+(`divergence_signal`, `fvg_zone`, `market_bias`, `swing_point`) carry
 `CHECK (timeframe IN (…))` constraints, and `validate` does not look at them — a new value only
-fails as an INSERT at runtime. D2/D3 were added with `sql/timeframe_checks_add_d2_d3.sql`
-(2026-11-29); do the same with the next value.
+fails as an INSERT at runtime. See [Database schema](#database-schema-flyway); `FlywayMigrationTest`
+fails until the migration is there.
 
 #### Divergences from candles (stage 3, shadow mode)
 
@@ -285,7 +329,7 @@ restart. Driven from the dashboard through `/api/strategies` (`adapter.inbound.S
 - **No backtest path**: `BacktestApplication` never goes through `AlertDispatchService`.
 - **No roles yet**: everyone behind Cloudflare Access on the portfolio host can change mutes.
 
-Prod runs `ddl-auto: validate`, so run `sql/alert_mute_schema.sql` **before** deploying the jar.
+The table comes from the Flyway migrations, see [Database schema](#database-schema-flyway).
 
 ### Price alerts (Telegram)
 
@@ -342,8 +386,7 @@ for a plain alert, and every "price" of such an alert is the ratio.
 - A live update counts as observed no later than its candle's close, so a candle resent after a reconnect is not a
   fresh price.
 
-Prod runs `ddl-auto: validate`, so run `sql/price_alert_schema.sql` **before** deploying the jar — and, on a table
-created before ratio alerts, `sql/price_alert_quote_symbol.sql` (adds `quote_symbol`; safe to run twice).
+`price_alert` (with `quote_symbol`) comes from the Flyway migrations, see [Database schema](#database-schema-flyway).
 
 ### Pair stop loss (Telegram, alert only)
 
@@ -399,8 +442,8 @@ TelegramAlertPublisher → PairStopCommands → PairStopService.set / cancel / s
 - The sub-account is in Hyperliquid's `unifiedAccount` mode: spot USDC is the perp collateral and
   `marginSummary.accountValue` is only the margin in use. Positions read the same way.
 
-Prod runs `ddl-auto: validate` and the entities are scanned whether the flag is on or off, so run
-`sql/pair_stop_schema.sql` **before** deploying the jar.
+The entities are scanned whether the flag is on or off; `pair_stop` and `pair_stop_change` come from the Flyway
+migrations, see [Database schema](#database-schema-flyway).
 
 ### Momentum accumulation dry run (Telegram, no orders)
 
@@ -481,9 +524,8 @@ CandleCollectionService → (closed M5, M15, H4, D1 of the symbol) → Accumulat
   `OverlayDryRunServiceTest` pins signals = backtest and the account = `OverlayBacktest`'s arithmetic on M5, restart
   included.
 
-Prod runs `ddl-auto: validate` and the entity is scanned whether the flag is on or off, so run
-`sql/accumulation_dry_run_trade_schema.sql` **before** deploying the jar — and, on a table created before the second
-run, `sql/accumulation_dry_run_trade_variant.sql` (adds `variant`, default `H4`; safe to run twice).
+The entity is scanned whether the flag is on or off; `accumulation_dry_run_trade` (with `variant`, default `H4` for
+the rows from before the second run) comes from the Flyway migrations, see [Database schema](#database-schema-flyway).
 
 ## Portfolio module
 
@@ -1006,21 +1048,10 @@ dust. The second is an ordinary FT balance, not staking, and would need a token 
 
 ### Database
 
-Prod runs with `ddl-auto: validate`, so the tables have to exist **before** startup:
-
-```bash
-psql -h localhost -U <user> -d postgres -f sql/portfolio_schema.sql
-```
-
-The script creates **five** tables: `portfolio_snapshot`, `portfolio_position`,
-`manual_holding`, `hyperliquid_fill` and `portfolio_deposit`. It agrees with the entities on columns, types and scales
-(verified by exporting Hibernate's DDL with the Postgres dialect). Dev (H2, `create`) builds them
-from the entities itself.
-
-`manual_holding`, `hyperliquid_fill` and `portfolio_deposit` arrived later than the first two, so on a machine that came
-up before them, `validate` will fail the startup — the script has to be run again (`CREATE TABLE`
-for existing tables will raise an error, in which case run just the missing `CREATE TABLE` from the
-end of the file). For `portfolio_deposit` there is a standalone `sql/portfolio_deposit_schema.sql`.
+**Five** tables: `portfolio_snapshot`, `portfolio_position`, `manual_holding`, `hyperliquid_fill`
+and `portfolio_deposit`, created in prod by the Flyway migrations (see
+[Database schema](#database-schema-flyway)); `sql/portfolio_schema.sql` is where they came from.
+Dev (H2, `create`) builds them from the entities itself.
 
 `hyperliquid_fill` is not a trade history: it holds no price and no amount, only the knowledge that
 a fill was already handled. Losing it costs nothing worse than one bootstrap message — see
@@ -1108,9 +1139,7 @@ why a *default-deny* rule for this host sits in Cloudflare WAF:
 → Block. It also closes `/portfolio*`, `/v3/api-docs`, `/api/signals/*` and whatever comes later.
 Access on the other host does not take care of this — policies work per host.
 
-Before the first startup on prod: the WAF rule, then `sql/portfolio_schema.sql` (**five** tables —
-if the database came up earlier, run just the `CREATE TABLE` that is missing, `manual_holding`,
-`hyperliquid_fill` or `portfolio_deposit`),
+Before the first startup on prod: the WAF rule (the tables come from Flyway at startup),
 then `config/application-prod.yml` **in the process's working directory** (`./config/` is resolved
 against the cwd, not against the jar), then the dashboard build in the directory
 `PORTFOLIO_UI_DIR` points at.
@@ -1288,7 +1317,7 @@ The portfolio module lives in a `portfolio/` sub-package of each layer
 (`domain/model/portfolio`, `domain/port/portfolio`, `application/service/portfolio`,
 `adapter/outbound/persistence/portfolio`) plus `adapter/outbound/evm`, `adapter/outbound/near` and
 `adapter/outbound/cmc`.
-Its hand-run PostgreSQL schema is in `sql/portfolio_schema.sql`; the dashboard it feeds lives in
+Its tables come from the Flyway migrations (history in `sql/portfolio_schema.sql`); the dashboard it feeds lives in
 a separate repository and is deployed next to the jar (see [UI](#ui)).
 
 The Telegram fill alerts follow the same shape in a `fill/` sub-package (`domain/model/fill`,
@@ -1300,7 +1329,7 @@ Candles follow the same shape in a `candle/` sub-package (`domain/model/candle`,
 `application/service/candle`, `adapter/outbound/persistence/candle`), with the indicators in
 `domain/indicator`, and share `adapter/outbound/hyperliquid` — see [Market data](#market-data-candles-from-hyperliquid). Their only
 Spring entry points are `config/MarketDataConfig` and `adapter/inbound/CandleCollectionRunner`; the
-schema is `sql/market_candle_schema.sql`.
+tables come from the Flyway migrations.
 
 CSV historical data for backtests lives in `data/` (BTCUSDT, GOLD, USDPLN at H1/H4/D1/W1). Backtest output (Pine Script) goes to `output/`.
 `data/` is git-ignored and local only: the candles are TradingView exports, and the repo is public — do not add them back.

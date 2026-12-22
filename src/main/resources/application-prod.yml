@@ -4,6 +4,9 @@ spring:
     driver-class-name: org.postgresql.Driver
     username: ${DB_USER}
     password: ${DB_PASSWORD}
+  flyway:
+    # Migracje z db/migration startują przed walidacją Hibernate'a — ręczne sql/*.sql przed jarką już niepotrzebne.
+    enabled: true
   jpa:
     hibernate:
       ddl-auto: validate

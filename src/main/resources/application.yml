@@ -3,6 +3,14 @@ spring:
     version: "1.1.1"
   profiles:
     active: dev
+  flyway:
+    # Włączane tylko w prod (application-prod.yml): dev i testy stoją na H2 z ddl-auto: create.
+    enabled: false
+    # Prod istniał przed Flywayem. Baseline na 0, nie na 1, żeby V1 (idempotentny) wykonał się także tam
+    # i doprowadził bazę do pełnego schematu, cokolwiek z sql/*.sql zostało kiedyś uruchomione.
+    # Na pustej bazie baseline nie zachodzi wcale. Przypięte w FlywayMigrationTest.
+    baseline-on-migrate: true
+    baseline-version: 0
   jackson:
     generator:
       # amounts keep full precision, so they must never come out as 2.41E+0
