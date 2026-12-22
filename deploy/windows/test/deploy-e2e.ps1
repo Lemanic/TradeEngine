@@ -175,15 +175,16 @@ Check ($task -and $task.Triggers[0].Repetition.Interval -eq 'PT5M') '... every 5
 Check ($task -and -not $task.Triggers[0].Repetition.Duration) '... with no end'
 Check ($task -and $task.Principal.RunLevel -eq 'Highest') '... with the highest privileges'
 
-$startedAt = Get-Date
+# Finished = the run wrote its outcome and the task no longer reports 0x41301 (running). The task's State is no
+# signal: it read 'Ready' while the deploy had only begun.
+$lastRunFile = Join-Path $AppDir 'logs\deploy-last-run.txt'
+$before = (Get-Item $lastRunFile).LastWriteTime
 Start-ScheduledTask -TaskName tradeengine-deploy
 $finished = $false
 foreach ($i in 1..60) {
     Start-Sleep -Seconds 5
-    $info = Get-ScheduledTaskInfo -TaskName tradeengine-deploy
-    if ((Get-ScheduledTask -TaskName tradeengine-deploy).State -eq 'Ready' -and $info.LastRunTime -ge $startedAt.AddSeconds(-5)) {
-        $finished = $true; break
-    }
+    $written = (Get-Item $lastRunFile).LastWriteTime -gt $before -and (LastRun) -match '^\S+ \S+ scheduled exit'
+    if ($written -and (Get-ScheduledTaskInfo -TaskName tradeengine-deploy).LastTaskResult -ne 0x41301) { $finished = $true; break }
 }
 Check $finished 'the task ran and finished'
 Check ((Get-ScheduledTaskInfo -TaskName tradeengine-deploy).LastTaskResult -eq 0) '... with exit code 0'
