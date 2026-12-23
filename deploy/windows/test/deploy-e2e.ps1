@@ -204,6 +204,7 @@ function WaitForTaskRun([int]$TimeoutSec) {
 Check ((Schedule @('-AppDir', $AppDir, '-Account', 'LocalSystem', '-DeployArgs', $deployArgs)) -eq 0) 'schedule.ps1 registers the task'
 $task = Get-ScheduledTask -TaskName tradeengine-deploy -ErrorAction SilentlyContinue
 Check ($task -and $task.Actions[0].Arguments -match '-Scheduled') 'the task runs deploy.ps1 -Scheduled'
+Check ($task -and $task.Actions[0].Arguments -match ('-AppDir "' + [regex]::Escape($AppDir) + '"')) '... for this application directory'
 Check ($task -and $task.Triggers[0].Repetition.Interval -eq 'PT5M') '... every 5 minutes'
 Check ($task -and -not $task.Triggers[0].Repetition.Duration) '... with no end'
 Check ($task -and $task.Principal.RunLevel -eq 'Highest') '... with the highest privileges'

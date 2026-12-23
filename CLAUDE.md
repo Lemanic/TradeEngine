@@ -1201,7 +1201,8 @@ The flow end to end, in Polish, is `docs/deploy.md`. The application runs as the
   deploying a release published mid-test). Change the scripts only with it green.
 - **The scripts are UTF-8 with a BOM** — Windows PowerShell 5.1 reads a file without one as ANSI and
   mangles the Polish text and emoji in the Telegram messages. Keep the BOM when editing.
-- Two Windows PowerShell 5.1 traps that already broke these scripts once: a `[string]` parameter turns any object
+- Three Windows PowerShell 5.1 traps that already broke these scripts once: a `$PSScriptRoot` parameter default came out
+  empty under `powershell.exe -File` (the task's every run died, so `schedule.ps1` passes `-AppDir` explicitly); a `[string]` parameter turns any object
   assigned to it into text (`$AppDir = Resolve-Path …` then `.Path` fails under strict mode), and a program's
   redirected stderr (`2>&1`, `*> $null`) becomes an error that `$ErrorActionPreference = 'Stop'` throws.
 - Stop the jar running in a terminal window before installing: two Telegram bots on one token fight

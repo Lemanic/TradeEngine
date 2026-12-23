@@ -69,6 +69,10 @@ trap {
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# $PSScriptRoot as a parameter default can be empty under powershell.exe -File (seen on the Windows test, where the
+# scheduled task died at the first Join-Path); the script's own path is always known here.
+if (-not $AppDir) { $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
+
 $Jar = Join-Path $AppDir 'tradeengine.jar'
 $Bak = Join-Path $AppDir 'tradeengine.jar.bak'
 $LogDir = Join-Path $AppDir 'logs'

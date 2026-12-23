@@ -54,7 +54,9 @@ $AppDir = $resolved.Path.TrimEnd('\')
 $deploy = Join-Path $AppDir 'deploy.ps1'
 if (-not (Test-Path $deploy)) { Fail "No deploy.ps1 in $AppDir - run install.ps1 first" }
 
-$arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$deploy`" -Scheduled"
+# -AppDir explicitly: under powershell.exe -File, deploy.ps1's default ($PSScriptRoot) came out empty on the
+# Windows test, and every run of the task died at its first Join-Path.
+$arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$deploy`" -Scheduled -AppDir `"$AppDir`""
 if ($DeployArgs) { $arguments = "$arguments $DeployArgs" }
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arguments -WorkingDirectory $AppDir
 
