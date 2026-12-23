@@ -176,6 +176,13 @@ function Schedule([string[]]$Arguments) {
 
 function TaskDiagnostics {
     Get-ScheduledTaskInfo -TaskName tradeengine-deploy -ErrorAction SilentlyContinue | Format-List | Out-Host
+    $crash = Join-Path $AppDir 'logs\deploy-crash.log'
+    if (Test-Path $crash) { Write-Host '---- deploy-crash.log'; Get-Content $crash | Out-Host } else { Write-Host '---- no deploy-crash.log' }
+    $action = (Get-ScheduledTask -TaskName tradeengine-deploy).Actions[0]
+    Write-Host "---- the task's command, run here as $([Security.Principal.WindowsIdentity]::GetCurrent().Name): $($action.Arguments)"
+    $output = cmd.exe /c "powershell.exe $($action.Arguments) 2>&1"
+    Write-Host "exit $LASTEXITCODE"
+    $output | Out-Host
     Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -MaxEvents 15 -ErrorAction SilentlyContinue |
         Format-Table TimeCreated, Id, Message -AutoSize -Wrap | Out-Host
 }

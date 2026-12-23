@@ -57,6 +57,16 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is many times slower with the progress bar on 5.1
+
+# A scheduled run has no console: an error nothing caught would vanish with it. It goes to logs\deploy-crash.log.
+trap {
+    $where = if ($_.InvocationInfo) { $_.InvocationInfo.PositionMessage } else { '' }
+    $line = '{0} {1} run, unexpected error: {2}{3}{4}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),
+        $(if ($Scheduled) { 'scheduled' } else { 'manual' }), $_.Exception.GetType().FullName, ": $($_.Exception.Message)`r`n", $where
+    try { Add-Content -Path (Join-Path $AppDir 'logs\deploy-crash.log') -Value $line -Encoding UTF8 } catch { }
+    Write-Host $line -ForegroundColor Red
+    exit 1
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Jar = Join-Path $AppDir 'tradeengine.jar'
