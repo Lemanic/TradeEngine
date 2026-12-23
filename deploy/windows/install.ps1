@@ -13,8 +13,10 @@
 
     What it does: checks Java 25 and that port 8080 is free (the old jar stopped — two Telegram bots on one token
     fight with 409), downloads WinSW 2.15.0 and checks its pinned SHA-256, writes tradeengine-service.exe/.xml and
-    deploy.ps1 into -AppDir, installs the service under your account (it asks for the account password, so that the
-    service reads the same User variables as the console did) and then runs deploy.ps1 for the newest release.
+    deploy.ps1 + schedule.ps1 into -AppDir, installs the service under your account (it asks for the account password,
+    so that the service reads the same User variables as the console did), runs deploy.ps1 for the newest release and,
+    if that succeeded, schedule.ps1: from then on every new release is deployed within minutes, by itself.
+    A failed first deploy registers no task - docs/deploy.md, "Gdy pierwszy deploy się nie uda".
 
     If the application then fails on an unresolved ${...} placeholder, the service does not see the User variables;
     copy them into the service and deploy again:
@@ -36,6 +38,8 @@ param(
     [switch]$CopyUserVariables,
     [switch]$SkipStateCheck,
     [switch]$NoDeploy,
+    # No scheduled task (tests; or deploys by hand only). schedule.ps1 registers it later.
+    [switch]$NoSchedule,
     [string]$ServiceName = 'tradeengine'
 )
 
@@ -140,6 +144,7 @@ $xml = $xml.Replace('{{APP_DIR}}', (Escape-Xml $AppDir))
 $xml = $xml.Replace('{{EXTRA_ENV}}', $envXml)
 [IO.File]::WriteAllText((Join-Path $AppDir 'tradeengine-service.xml'), $xml, (New-Object Text.UTF8Encoding($false)))
 Copy-Item -Path (Join-Path $PSScriptRoot 'deploy.ps1') -Destination (Join-Path $AppDir 'deploy.ps1') -Force
+Copy-Item -Path (Join-Path $PSScriptRoot 'schedule.ps1') -Destination (Join-Path $AppDir 'schedule.ps1') -Force
 
 Step "Installing the service ($Account)"
 if ($Account -eq 'CurrentUser') {
@@ -159,7 +164,24 @@ Write-Host "Installed service $ServiceName. Logs: $AppDir\logs. Commands (elevat
 Write-Host "    Start-Service $ServiceName / Stop-Service $ServiceName / Get-Service $ServiceName"
 Write-Host "    $AppDir\deploy.ps1   (newest release)   $AppDir\deploy.ps1 -Rollback"
 
-if ($NoDeploy) { exit 0 }
+function Register-Schedule {
+    Step 'Scheduled deploys'
+    & (Join-Path $AppDir 'schedule.ps1') -AppDir $AppDir -Account $Account
+    if ($LASTEXITCODE -ne 0) { Fail 'schedule.ps1 failed - the service is installed, the automatic deploys are not' }
+}
+
+if ($NoDeploy) {
+    if (-not $NoSchedule) { Register-Schedule }
+    exit 0
+}
 Step 'First deploy'
 & (Join-Path $AppDir 'deploy.ps1') -AppDir $AppDir -ServiceName $ServiceName
-exit $LASTEXITCODE
+$code = $LASTEXITCODE
+if ($code -ne 0) {
+    Write-Host ''
+    Write-Host "The first deploy failed (exit $code), so no scheduled task was registered. docs/deploy.md," -ForegroundColor Red
+    Write-Host '"Gdy pierwszy deploy się nie uda"; once fixed: .\deploy.ps1, then .\schedule.ps1' -ForegroundColor Red
+    exit $code
+}
+if (-not $NoSchedule) { Register-Schedule }
+exit 0
