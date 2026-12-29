@@ -1176,7 +1176,7 @@ The flow end to end, in Polish, is `docs/deploy.md`. The application runs as the
   (`accumulation-*.json`) are relative to it, and in another directory the dry runs would open new
   accounts from zero. `install.ps1` refuses a directory without them (`-SkipStateCheck` to override).
 - **The service runs under the user's account**, so that it reads the same User variables the console
-  did. Whether a service really sees them is unverified until the first install; if not,
+  did. Verified at the first install (2026-12-29): it does. Should that ever change,
   `install.ps1 -CopyUserVariables` writes them into the service's own environment (registry), and
   then has to be repeated after every change of a variable.
 - **`deploy.ps1` checks the new version through the actuator** on `127.0.0.1:8091`

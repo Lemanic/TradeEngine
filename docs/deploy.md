@@ -1,7 +1,8 @@
 # Deploy na prod (Windows) — flow docelowy
 
-Stan na 2026-12-22. Wszystkie cztery etapy są w kodzie i przechodzą test na Windowsie w CI; na maszynie prod nic
-jeszcze nie jest zainstalowane — patrz [Instalacja](#instalacja--raz-przy-maszynie).
+Stan na 2026-12-29. Wszystkie cztery etapy są w kodzie i przechodzą test na Windowsie w CI. Na prodzie usługa
+działa od 2026-12-29 (v2026.12.29, Flyway V1 wykonany). Pierwsza instalacja trafiła na dwie pułapki, których CI nie
+widzi: hasło usługi i właściciela tabel — obie są niżej w [Instalacji](#instalacja--raz-przy-maszynie).
 
 ## W skrócie
 
@@ -100,10 +101,36 @@ Przebieg z Harmonogramu różni się od ręcznego trzema zasadami — bez nich a
 
 ## Instalacja — raz, przy maszynie
 
-1. Zatrzymać jarkę w oknie terminala (Ctrl+C). Dwie naraz = dwa boty Telegrama na jednym tokenie (409).
-2. Skopiować na maszynę katalog `deploy\windows\` z repo (4 pliki: `install.ps1`, `deploy.ps1`, `schedule.ps1`,
+1. **Właściciel tabel** (DBeaver jako `postgres`, przed instalacją). Flyway V1 tworzy indeksy i zmienia tabele,
+   a na to Postgres pozwala tylko właścicielowi tabeli — samo prawo zapisu nie wystarcza. Tabele zakładane kiedyś
+   ręcznie skryptami z `sql/` jako `postgres` mają właściciela `postgres` i V1 pada na nich z
+   `ERROR: must be owner of table portfolio_position` (tak było na prodzie 2026-12-29). Sprawdzenie:
+   ```sql
+   SELECT tablename, tableowner FROM pg_tables
+   WHERE schemaname = 'public' AND tableowner <> 'tradeengine_user';   -- DB_USER z produ
+   ```
+   Wiersze = do naprawy. Zmienia tylko właściciela (dane, struktura i sekwencje `id` idą razem z tabelą), wyłącznie
+   tabele aplikacji:
+   ```sql
+   DO $$
+   DECLARE r record;
+   BEGIN
+     FOR r IN SELECT tablename FROM pg_tables
+              WHERE schemaname = 'public' AND tableowner <> 'tradeengine_user'
+                AND tablename IN ('divergence_signal','fvg_zone','market_bias','swing_point','alert_mute',
+                                  'portfolio_snapshot','portfolio_position','manual_holding','hyperliquid_fill',
+                                  'portfolio_deposit','market_candle','shadow_divergence','price_alert',
+                                  'pair_stop','pair_stop_change','accumulation_dry_run_trade','flyway_schema_history')
+     LOOP
+       EXECUTE format('ALTER TABLE public.%I OWNER TO tradeengine_user', r.tablename);
+     END LOOP;
+   END $$;
+   ```
+   Ta sama lista co tabele w `V1__schema_as_of_2026_12.sql` — nowa tabela w V1 = dopisać ją tutaj.
+2. Zatrzymać jarkę w oknie terminala (Ctrl+C). Dwie naraz = dwa boty Telegrama na jednym tokenie (409).
+3. Skopiować na maszynę katalog `deploy\windows\` z repo (4 pliki: `install.ps1`, `deploy.ps1`, `schedule.ps1`,
    `tradeengine-service.xml.template`); bez logowania: github.com/Lemanic/TradeEngine → Code → Download ZIP.
-3. PowerShell jako administrator:
+4. PowerShell jako administrator:
    ```
    Set-ExecutionPolicy -Scope Process Bypass
    .\install.ps1 -AppDir <katalog, z którego chodziła jarka>
@@ -112,18 +139,30 @@ Przebieg z Harmonogramu różni się od ręcznego trzema zasadami — bez nich a
    o konto (`.\<użytkownik>`) i hasło (przy koncie Microsoft: hasło konta Microsoft, nie PIN), na „log on as
    a service” odpowiedzieć `y` — i od razu robi pierwszy deploy najnowszego releasu. **Dopiero gdy ten się uda,
    zakłada zadanie w Harmonogramie** (`schedule.ps1`).
-4. Jeśli aplikacja nie wstaje z błędem o nierozwiązanym `${…}` (usługa nie widzi zmiennych User):
+
+   **Hasło, nie PIN.** Konto na prodzie jest lokalne (`.\Leman`), więc to hasło konta Windows — to, które
+   przyjmuje ekran logowania po wybraniu „Opcje logowania → hasło” zamiast PIN-u. WinSW nie sprawdza go przy
+   instalacji: zły wpis wychodzi dopiero przy starcie jako
+   `Nie można uruchomić usługi tradeengine na komputerze '.'`, a prawdziwą przyczynę podaje dopiero
+   `sc.exe start tradeengine` — `1069`, „usługa nie została uruchomiona z powodu nieudanego logowania”. Naprawa
+   bez reinstalacji: `services.msc` → TradeEngine → Właściwości → Logowanie → nadpisać oba pola hasła → OK, potem
+   `.\deploy.ps1`. Konto bez hasła nie zadziała wcale (Windows nie wpuszcza usług na puste hasło) — wtedy
+   `-Account LocalSystem -CopyUserVariables` (po `tradeengine-service.exe uninstall`).
+
+   `Set-ExecutionPolicy -Scope Process` działa tylko w tym oknie: każde nowe okno PowerShella potrzebuje go znowu
+   przed `.\deploy.ps1`.
+5. Jeśli aplikacja nie wstaje z błędem o nierozwiązanym `${…}` (usługa nie widzi zmiennych User):
    ```
    .\install.ps1 -AppDir <ten sam katalog> -CopyUserVariables
    .\deploy.ps1 -Force
    ```
    Wtedy po każdej zmianie zmiennej User trzeba powtórzyć `-CopyUserVariables` i zrestartować usługę. Po udanym
    deployu założyć zadanie: `.\schedule.ps1`.
-5. Pierwszy start z Flywayem: w logu `Migrating schema "public" to version "1"`, w bazie tabela
+6. Pierwszy start z Flywayem: w logu `Migrating schema "public" to version "1"`, w bazie tabela
    `flyway_schema_history` z wierszami `0` (baseline) i `1`.
-6. Zadanie: `Get-ScheduledTask tradeengine-deploy`; po 5 minutach `logs\deploy-last-run.txt` ma wpis
+7. Zadanie: `Get-ScheduledTask tradeengine-deploy`; po 5 minutach `logs\deploy-last-run.txt` ma wpis
    `scheduled exit 0: … already deployed`.
-7. [Dostęp awaryjny](#dostęp-awaryjny-tailscale) — przy tej samej wizycie, póki jest się przy maszynie.
+8. [Dostęp awaryjny](#dostęp-awaryjny-tailscale) — przy tej samej wizycie, póki jest się przy maszynie.
 
 ### Gdy pierwszy deploy się nie uda
 
@@ -143,9 +182,18 @@ starej jarki ani sposobu, w jaki była uruchamiana**.
    jarka przechodzi na nim `validate`; nieudana migracja niczego nie zostawia — Postgres cofa ją w całości.
 3. Przyczyna: `logs\deploy.log` i `logs\tradeengine-service.out.log` (ostatnie 40 linii skrypt wypisał już na
    ekran). Najczęściej:
-   - nierozwiązane `${…}` — usługa nie widzi zmiennych User, punkt 4 instalacji (`-CopyUserVariables`);
-   - błąd Flywaya — wersja Postgresa albo brak prawa `DB_USER` do tworzenia tabel;
-     `SELECT * FROM flyway_schema_history` mówi, czy cokolwiek się wykonało.
+   - `Nie można uruchomić usługi … na komputerze '.'` zaraz po `Starting service`, a w `logs\` nic od Javy —
+     Windows nie zalogował usługi: `sc.exe start tradeengine` → `1069` = złe hasło (punkt 4 instalacji). Skrypt
+     kończy się wtedy „unexpected error” (kod 1), nie rollbackiem;
+   - nierozwiązane `${…}` — usługa nie widzi zmiennych User, punkt 5 instalacji (`-CopyUserVariables`);
+   - `must be owner of table …` — właściciel tabel, punkt 1 instalacji;
+   - inny błąd Flywaya — wersja Postgresa albo brak prawa `DB_USER` do tworzenia tabel;
+     `SELECT * FROM flyway_schema_history` mówi, czy cokolwiek się wykonało (po cofniętym V1 zostaje sama tabela
+     z wierszem `0` — nie przeszkadza ani staremu jarowi, ani kolejnej próbie).
+
+   Usługa ma restart po awarii, więc przy błędzie Flywaya wstaje co kilka minut i pada znowu; na czas naprawy
+   `sc.exe config tradeengine start= disabled` — pewniej niż `demand`, przy którym Windows nadal może ją podnosić
+   po awarii.
 4. Po naprawie: zatrzymać starą jarkę (Ctrl+C), przywrócić automatyczny start, powtórzyć deploy, a po udanym
    założyć zadanie (przy nieudanym pierwszym deployu `install.ps1` go nie zakłada):
    ```
@@ -155,14 +203,18 @@ starej jarki ani sposobu, w jaki była uruchamiana**.
    ```
 
 Po pierwszym udanym deployu ta procedura nie jest już potrzebna: nieudana wersja wraca sama do poprzedniej (kod 1, ❌).
+Uwaga: jeśli pierwszy deploy był powtarzany, `tradeengine.jar` leżał już na miejscu i `.bak` dostaje **tę samą**
+wersję — `-Rollback` cofa wtedy dopiero po następnym releasie; do tego czasu powrotem jest stara jarka.
 
-Niesprawdzone przed pierwszą instalacją (wszystko inne przechodzi test na Windowsie w CI, gdzie usługa i zadanie
-działają jako SYSTEM):
-- czy usługa na koncie użytkownika widzi jego zmienne User (stąd punkt 4);
+Sprawdzone przy instalacji 2026-12-29 (CI tego nie widzi — tam usługa i zadanie działają jako SYSTEM):
+- usługa na koncie użytkownika **widzi jego zmienne User** — `-CopyUserVariables` nie był potrzebny;
+- Postgres na prodzie i Flyway 11.7 się dogadują; prawa `DB_USER` wystarczyły po zmianie właściciela tabel.
+
+Nadal niesprawdzone:
 - czy zadanie S4U na tym koncie (zwłaszcza połączonym z kontem Microsoft) startuje i widzi zmienne User — jeśli ✅
   z automatu nie przychodzą, a w `logs\deploy.log` jest `No TELEGRAM_BOT_TOKEN`: Harmonogram zadań → zadanie →
-  Właściwości → „Uruchom niezależnie od tego, czy użytkownik jest zalogowany” z zapisanym hasłem;
-- wersja Postgresa (Flyway 11.7) i uprawnienia `DB_USER` do tworzenia tabel.
+  Właściwości → „Uruchom niezależnie od tego, czy użytkownik jest zalogowany” z zapisanym hasłem. Pierwszy
+  prawdziwy test to pierwszy release po 2026-12-29.
 
 ## Dostęp awaryjny (Tailscale)
 
