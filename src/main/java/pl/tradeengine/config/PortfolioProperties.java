@@ -53,6 +53,35 @@ public class PortfolioProperties {
 
     private Near near = new Near();
 
+    private Market market = new Market();
+
+    /**
+     * Zakładka „Rynek”: aktywa, których cenę, ATH i ostatni dołek pokazuje dashboard. Ceny ze
+     * świec Hyperliquid — {@code symbol} musi być rynkiem z {@code market-data.hyperliquid.markets}.
+     */
+    @Getter
+    @Setter
+    public static class Market {
+        private List<MarketAsset> assets = new ArrayList<>();
+    }
+
+    @Getter
+    @Setter
+    public static class MarketAsset {
+        /** Symbol aktywa, jak w {@code positions[].asset} — po nim dashboard dobiera kolor. */
+        private String asset;
+        private String name;
+        /** Nazwa rynku w aplikacji, np. {@code TAOBUSD}. */
+        private String symbol;
+        /**
+         * ATH sprzed historii Hyperliquid (cena w USD i dzień). Oba albo żadne; świeca wyższa od
+         * niego wygrywa sama.
+         */
+        private BigDecimal athSeed;
+        /** Dzień szczytu, ISO: {@code 2024-04-11}. */
+        private String athSeedDate;
+    }
+
     @Getter
     @Setter
     public static class Cmc {

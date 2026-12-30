@@ -1061,6 +1061,26 @@ wanted — switch the view method to `get_account`, which returns staked, unstak
 `can_withdraw` in the same single call. On this account it stands at 1 yoctoNEAR, i.e. rounding
 dust. The second is an ordinary FT balance, not staking, and would need a token read instead.
 
+### Market prices (the dashboard's "Rynek" tab)
+
+`GET /api/portfolio/market?range=…` (`MarketPriceController` → `MarketPriceService`): price, chart,
+ATH and the last low of the assets in `portfolio.market.assets` (BTC, TAO). Contract in
+`docs/portfolio-api.md`, section "Ceny rynkowe".
+
+- **From Hyperliquid candles, not from CoinMarketCap**, so USD only and no `currency` parameter:
+  an ATH converted at today's PLN rate would be made up. Needs candle collection; without it
+  (dev, test) `assets` is empty.
+- **Nothing is stored.** Every request recomputes from all D1 candles, the M5 candles since the last
+  closed day and the live candle in `LiveCandles` (fed by `CandleCollectionRunner` next to the price
+  alerts), so a new low or ATH shows at once. `LiveCandles` is a bean in `PortfolioConfig`, always —
+  empty means only "no live price".
+- **The low is the lowest low after the ATH** (the last bear market's bottom), counted from the candle
+  after the ATH candle: inside one daily candle the low may have come before the peak.
+- **`ath-seed`** is the ATH from before Hyperliquid listed the market (TAO 780 $, 2024-04-11). A
+  higher candle replaces it on its own.
+- Under `/api/portfolio` on purpose: Cloudflare Access already covers that prefix on the portfolio
+  host.
+
 ### Database
 
 **Five** tables: `portfolio_snapshot`, `portfolio_position`, `manual_holding`, `hyperliquid_fill`

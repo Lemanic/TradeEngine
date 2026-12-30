@@ -12,6 +12,9 @@ Sekcja [Ręczne pozycje](#ręczne-pozycje) jest już zaimplementowana po stronie
 Tak samo [Wpłaty](#wpłaty) (`GET` i `PUT /api/portfolio/deposits`) — UI pokazuje z nich
 tylko wynik, `summary.invested`, a sumy wpisuje się curlem.
 
+[Ceny rynkowe](#ceny-rynkowe) (`GET /api/portfolio/market`, zakładka „Rynek”) mają
+backend; UI jest w budowie.
+
 Ustalenia i ich konsekwencje dla kodu zbiera sekcja [Decyzje](#decyzje).
 
 ## Konwencje ogólne
@@ -461,6 +464,85 @@ curl -X PUT http://localhost:8081/api/portfolio/deposits/PLN \
 | `200 OK`          | Suma zapisana. `0` jest poprawne.                                                                    |
 | `400 Bad Request` | `amount` ujemne, nieliczbowe, brakujące albo z więcej niż dwoma miejscami po przecinku (`10.005`).    |
 | `404 Not Found`   | `currency` inna niż `USD` / `PLN` (`unknown_currency`).                                              |
+
+---
+
+## Ceny rynkowe
+
+Zakładka „Rynek”: cena, wykres, ATH i ostatni dołek aktywów z `portfolio.market.assets`
+(dziś BTC i TAO).
+
+```
+GET /api/portfolio/market?range=30D
+```
+
+| Parametr | Wartości                               | Wymagany |
+| -------- | -------------------------------------- | -------- |
+| `range`  | `24H`, `7D`, `30D`, `90D`, `1Y`, `ALL` | tak      |
+
+**Nie ma `currency` — zawsze USD.** Ceny pochodzą ze świec kontraktów perp Hyperliquid
+(`market_candle`), nie z CoinMarketCap: ATH w PLN po dzisiejszym kursie byłoby fikcją,
+a historycznych kursów nie mamy. Z tego samego powodu cena może się o ułamek procenta
+różnić od `positions[].price` z `summary` (CMC, snapshot co godzinę).
+
+### 200 OK
+
+```json
+{
+  "range": "30D",
+  "interval": "4h",
+  "currency": "USD",
+  "assets": [
+    {
+      "asset": "TAO",
+      "name": "Bittensor",
+      "price": 160.0,
+      "priceAt": "2026-12-30T11:20:03Z",
+      "live": true,
+      "change": { "abs": -10.0, "pct": -5.8824 },
+      "ath": { "value": 780.0, "at": "2024-04-11T00:00:00Z" },
+      "low": { "value": 132.0, "at": "2026-12-04T00:00:00Z" },
+      "fromAth": -79.4872,
+      "fromLow": 21.2121,
+      "lowToAth": 4.321,
+      "points": [
+        { "t": "2026-11-30T12:00:00Z", "value": 170.0 },
+        { "t": "2026-12-30T11:20:03Z", "value": 160.0 }
+      ]
+    }
+  ]
+}
+```
+
+### Pola
+
+| Pole        | Typ                    | `null`? | Opis                                                                                                                                      |
+| ----------- | ---------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `interval`  | `"15m"` \| `"1h"` \| `"4h"` \| `"1d"` \| `"1w"` | nie | `24H` → `15m`, `7D` → `1h`, `30D` → `4h`, `90D` i `1Y` → `1d`, `ALL` → `1w`.                                              |
+| `assets[]`  | array                  | nie     | Kolejność z konfiguracji. **Aktywo bez żadnej świecy jest pominięte**, więc tam, gdzie świece nie są zbierane (dev), tablica jest pusta. |
+| `asset`     | string                 | nie     | Ten sam symbol co `positions[].asset` — po nim UI dobiera kolor.                                                                         |
+| `price`     | number                 | nie     | Najświeższa znana cena. Precyzja jak ceny w `summary`.                                                                                   |
+| `priceAt`   | string                 | nie     | Kiedy ta cena była aktualna.                                                                                                             |
+| `live`      | boolean                | nie     | `true`: cena ze strumienia, nie starsza niż 2 min. `false`: zamknięcie ostatniej zapisanej świecy (strumień wyłączony albo zerwany).     |
+| `change`    | `{abs, pct}`           | **tak** | Od pierwszego punktu wykresu do `price`. `null`, gdy wykres ma tylko jeden punkt.                                                       |
+| `ath`       | `{value, at}`          | nie     | Najwyższy high. `at` to otwarcie świecy — dla dawnych dni północ UTC, więc UI pokazuje samą datę.                                        |
+| `low`       | `{value, at}`          | nie     | **Ostatni dołek: najniższy low po ATH**, czyli dno ostatniej bessy. Liczony od świecy następnej po świecy szczytu.                       |
+| `fromAth`   | number                 | nie     | `(price − ath) / ath` w punktach procentowych, ≤ 0.                                                                                     |
+| `fromLow`   | number                 | nie     | `(price − low) / low`, ≥ 0.                                                                                                             |
+| `lowToAth`  | number                 | **tak** | Pozycja ceny na pasku dołek (0) → ATH (100). `null`, gdy `ath` = `low` (cena właśnie robi ATH).                                         |
+| `points[]`  | array                  | nie     | Zamknięcia świec, rosnąco po `t` (koniec świecy). **Ostatni punkt to zawsze `price` w chwili `priceAt`.** Dla `ALL` ostatnie zamknięcie każdego tygodnia (od poniedziałku). |
+
+### Aktualność
+
+Nic z tego nie jest zapisywane — każde zapytanie liczy od nowa z dziennych świec,
+świec M5 od ostatniej pełnej doby i trwającej świecy ze strumienia. Nowy dołek albo
+nowe ATH widać więc w tej samej chwili, w której padły, bez czekania na koniec dnia.
+Po nowym ATH dołek liczy się od nowa.
+
+Jedyna wpisana wartość to `ath-seed` w konfiguracji: szczyt sprzed historii rynku na
+Hyperliquid (TAO, 780 $, 11.04.2024). Działa, dopóki świece nie pokażą wyższego.
+
+Strona sama się nie odświeża — liczby zmieniają się przy ponownym zapytaniu.
 
 ---
 

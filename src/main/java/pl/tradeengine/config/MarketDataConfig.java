@@ -8,6 +8,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import pl.tradeengine.adapter.inbound.CandleCollectionRunner;
+import pl.tradeengine.application.service.candle.LiveCandles;
 import pl.tradeengine.adapter.outbound.file.JsonFileAccumulationLedgerStore;
 import pl.tradeengine.adapter.outbound.file.JsonFileOverlayLedgerStore;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidCandleSource;
@@ -299,18 +300,23 @@ public class MarketDataConfig {
                                                          HyperliquidCandleStream hyperliquidCandleStream,
                                                          List<Market> candleMarkets,
                                                          PriceAlertService priceAlertService,
-                                                         ObjectProvider<PairStopService> pairStopService) {
+                                                         ObjectProvider<PairStopService> pairStopService,
+                                                         LiveCandles liveCandles) {
         PairStopService pairStop = pairStopService.getIfAvailable();
-        Consumer<Candle> liveUpdates = pairStop == null
-                ? priceAlertService::onLiveUpdate
-                : update -> {
-                    // Osobno: błąd alertów cenowych nie może zatrzymać SL na parze i odwrotnie.
-                    try {
-                        priceAlertService.onLiveUpdate(update);
-                    } finally {
-                        pairStop.onLiveUpdate(update);
-                    }
-                };
+        Consumer<Candle> liveUpdates = update -> {
+            // Cena dla API rynku najpierw: to tylko zapis do mapy, a dalej nie może jej zatrzymać
+            // żaden błąd. Alerty cenowe i SL na parze osobno, żeby błąd jednego nie zatrzymał drugiego.
+            liveCandles.onLiveUpdate(update);
+            if (pairStop == null) {
+                priceAlertService.onLiveUpdate(update);
+                return;
+            }
+            try {
+                priceAlertService.onLiveUpdate(update);
+            } finally {
+                pairStop.onLiveUpdate(update);
+            }
+        };
         return new CandleCollectionRunner(candleCollectionService, new CandleStreamTracker(properties.getCloseGrace()),
                 hyperliquidCandleStream, candleMarkets, CandleCollectionRunner.singleThread("candle-collector"),
                 clock, properties.getSweepInterval(), properties.getPruneInterval(), properties.getCloseGrace(),
