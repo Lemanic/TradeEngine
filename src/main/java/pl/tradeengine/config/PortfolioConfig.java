@@ -14,10 +14,14 @@ import pl.tradeengine.adapter.outbound.coinbase.CoinbaseJwt;
 import pl.tradeengine.adapter.outbound.hyperliquid.HyperliquidClient;
 import pl.tradeengine.adapter.outbound.near.NearClient;
 import pl.tradeengine.adapter.outbound.evm.EvmBalanceClient;
+import pl.tradeengine.application.service.candle.LiveCandles;
 import pl.tradeengine.application.service.portfolio.DepositService;
+import pl.tradeengine.application.service.portfolio.MarketPriceService;
 import pl.tradeengine.application.service.portfolio.ManualHoldingService;
 import pl.tradeengine.application.service.portfolio.PortfolioQueryService;
 import pl.tradeengine.application.service.portfolio.PortfolioSnapshotService;
+import pl.tradeengine.domain.model.Symbol;
+import pl.tradeengine.domain.port.candle.CandleRepository;
 import pl.tradeengine.domain.port.portfolio.DepositRepository;
 import pl.tradeengine.domain.port.portfolio.ManualHoldingRepository;
 import pl.tradeengine.domain.port.portfolio.PortfolioSnapshotRepository;
@@ -26,9 +30,12 @@ import pl.tradeengine.domain.port.portfolio.PriceProvider;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /** Wiring of the portfolio module. Independent of {@code portfolio.enabled} — that flag only
@@ -174,6 +181,41 @@ public class PortfolioConfig {
     @Bean
     public DepositService depositService(DepositRepository repository, Clock clock) {
         return new DepositService(repository, clock);
+    }
+
+    /**
+     * Bean zawsze, także bez zbierania świec: API rynku czyta z niego, a pusty znaczy tylko „bez
+     * ceny na żywo”. Karmi go {@code CandleCollectionRunner} z {@code MarketDataConfig}.
+     */
+    @Bean
+    public LiveCandles liveCandles(Clock clock) {
+        return new LiveCandles(clock);
+    }
+
+    @Bean
+    public MarketPriceService marketPriceService(PortfolioProperties properties, CandleRepository candles,
+                                                 LiveCandles liveCandles, Clock clock) {
+        List<MarketPriceService.Definition> definitions = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (PortfolioProperties.MarketAsset asset : properties.getMarket().getAssets()) {
+            if (isBlank(asset.getAsset()) || isBlank(asset.getSymbol())) {
+                throw new IllegalStateException("portfolio.market.assets: wpis bez asset albo symbol");
+            }
+            if (!seen.add(asset.getAsset())) {
+                throw new IllegalStateException("portfolio.market.assets: '" + asset.getAsset() + "' dwa razy");
+            }
+            if ((asset.getAthSeed() == null) != isBlank(asset.getAthSeedDate())) {
+                throw new IllegalStateException("portfolio.market.assets '" + asset.getAsset()
+                        + "': ath-seed i ath-seed-date podaje się razem");
+            }
+            Optional<MarketPriceService.Extreme> seed = Optional.ofNullable(asset.getAthSeed())
+                    .map(value -> new MarketPriceService.Extreme(value,
+                            LocalDate.parse(asset.getAthSeedDate()).atStartOfDay(ZoneOffset.UTC).toInstant()));
+            definitions.add(new MarketPriceService.Definition(asset.getAsset(),
+                    isBlank(asset.getName()) ? asset.getAsset() : asset.getName(),
+                    new Symbol(asset.getSymbol()), seed));
+        }
+        return new MarketPriceService(definitions, candles, liveCandles, clock);
     }
 
     private static ClientHttpRequestFactory requestFactory(Duration connectTimeout, Duration readTimeout) {
